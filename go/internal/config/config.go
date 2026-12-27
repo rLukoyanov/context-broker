@@ -22,6 +22,8 @@ type Config struct {
 	Port                 int
 	MCPHost              string // standalone cmd/cb-mcp HTTP listener host
 	MCPPort              int    // standalone cmd/cb-mcp HTTP listener port
+	AdaptersFile         string // optional path to adapters.json with HTTP pull adapters
+	AdaptersJSON         string // optional inline adapters JSON (wins over file)
 	DatabaseURL          string
 	WorkspaceID          string
 	AdminToken           string
@@ -42,6 +44,8 @@ func Load() (Config, error) {
 		Port:                 getIntEnv("PORT", 8787),
 		MCPHost:              getEnv("MCP_HOST", getEnv("HOST", "127.0.0.1")),
 		MCPPort:              getIntEnv("MCP_PORT", 8788),
+		AdaptersFile:         os.Getenv("CB_ADAPTERS_FILE"),
+		AdaptersJSON:         os.Getenv("CB_ADAPTERS_JSON"),
 		DatabaseURL:          getEnv("DATABASE_URL", "postgres://context_broker:context_broker@localhost:54329/context_broker"),
 		WorkspaceID:          getEnv("CB_WORKSPACE_ID", "ws_default"),
 		AdminToken:           os.Getenv("CB_ADMIN_TOKEN"),

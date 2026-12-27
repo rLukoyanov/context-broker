@@ -28,7 +28,8 @@ max_releases_per_task, default_verification, budget, sla, fairness_group, quota_
 
 const taskCols = `id, workspace_id, pool_id, title, goal, constraints, acceptance_criteria, status, priority,
 value, deadline_at, capabilities, context_needs, write_scope, verification, max_failures, attempts_started,
-failures, releases, fencing_seq, avoid_session_id, created_at, updated_at, completed_at, failed_at, cancelled_at, revision`
+failures, releases, fencing_seq, avoid_session_id, created_at, updated_at, completed_at, failed_at, cancelled_at, revision,
+source, external_id, external_url, external_metadata`
 
 const artifactCols = `id, workspace_id, ref, kind, current_version, size_tokens, acl, trust, metadata, revision, created_at, updated_at`
 
@@ -67,6 +68,7 @@ func scanTask(row pgx.Row) (*domain.TaskRow, error) {
 		&t.Priority, &t.Value, &t.DeadlineAt, &t.Capabilities, &t.ContextNeeds, &t.WriteScope, &t.Verification,
 		&t.MaxFailures, &t.AttemptsStarted, &t.Failures, &t.Releases, &t.FencingSeq, &t.AvoidSessionID,
 		&t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.FailedAt, &t.CancelledAt, &t.Revision,
+		&t.Source, &t.ExternalID, &t.ExternalURL, &t.ExternalMetadata,
 	)
 	if err != nil {
 		return nil, err

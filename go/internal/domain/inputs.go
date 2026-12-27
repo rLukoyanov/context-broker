@@ -64,6 +64,35 @@ type PoolPatchInput struct {
 	QuotaWeight         *float64            `json:"quota_weight"`
 }
 
+// ExternalTaskInput is the normalized payload accepted by task adapters
+// (HTTP push endpoint and HTTP pull pollers). Identity is (source, external_id).
+type ExternalTaskInput struct {
+	Source             string              `json:"source"`
+	ExternalID         string              `json:"external_id"`
+	ExternalURL        string              `json:"external_url"`
+	PoolID             string              `json:"pool_id"`
+	Title              string              `json:"title"`
+	Goal               *string             `json:"goal"`
+	Constraints        []string            `json:"constraints"`
+	AcceptanceCriteria []string            `json:"acceptance_criteria"`
+	Priority           *int                `json:"priority"`
+	Value              *float64            `json:"value"`
+	DeadlineAt         *string             `json:"deadline_at"`
+	Capabilities       []string            `json:"capabilities"`
+	ContextNeeds       []ContextNeed       `json:"context_needs"`
+	Dependencies       []string            `json:"dependencies"`
+	WriteScope         *[]string           `json:"write_scope"`
+	Verification       *VerificationPolicy `json:"verification"`
+	MaxFailures        *int                `json:"max_failures"`
+	Metadata           map[string]any      `json:"metadata"`
+}
+
+// ExternalTaskBatchInput is the body of the batch HTTP adapter endpoint.
+type ExternalTaskBatchInput struct {
+	Source string              `json:"source"`
+	Tasks  []ExternalTaskInput `json:"tasks"`
+}
+
 type TaskCreateInput struct {
 	PoolID             string              `json:"pool_id"`
 	Title              string              `json:"title"`

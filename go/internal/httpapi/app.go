@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/context-broker/context-broker/internal/adapters"
 	"github.com/context-broker/context-broker/internal/apperr"
 	"github.com/context-broker/context-broker/internal/config"
 	"github.com/context-broker/context-broker/internal/service"
@@ -26,6 +27,10 @@ import (
 type App struct {
 	Svc *service.Service
 	Cfg config.Config
+	// Adapters is the optional manager of configured pull adapters. It is nil
+	// when no CB_ADAPTERS_* configuration is present; push adapter endpoints
+	// work regardless because they write directly through the service.
+	Adapters *adapters.Manager
 
 	mcpOnce   sync.Once
 	mcpSDK    http.Handler
@@ -216,6 +221,7 @@ func (a *App) registerRoutes(mux *http.ServeMux) {
 	a.registerPoolRoutes(mux)
 	a.registerTaskRoutes(mux)
 	a.registerArtifactRoutes(mux)
+	a.registerAdapterRoutes(mux)
 	a.registerSessionRoutes(mux)
 	a.registerLeaseRoutes(mux)
 	a.registerDecisionAndMetricRoutes(mux)

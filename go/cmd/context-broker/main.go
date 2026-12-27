@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/context-broker/context-broker/internal/adapters"
 	"github.com/context-broker/context-broker/internal/config"
 	"github.com/context-broker/context-broker/internal/db"
 	"github.com/context-broker/context-broker/internal/httpapi"
@@ -43,7 +44,27 @@ func main() {
 
 	notifier := notify.New()
 	svc := service.New(pool, cfg, notifier)
-	app := &httpapi.App{Svc: svc, Cfg: cfg}
+
+	// Optional pull adapters (CB_ADAPTERS_FILE / CB_ADAPTERS_JSON). Push
+	// adapters are HTTP endpoints and need no configuration.
+	adapterCfg, err := adapters.LoadConfig(cfg.AdaptersFile, cfg.AdaptersJSON)
+	if err != nil {
+		slog.Error("load adapters config", "error", err)
+		os.Exit(1)
+	}
+	var adapterMgr *adapters.Manager
+	if len(adapterCfg.Adapters) > 0 {
+		adapterMgr, err = adapters.NewManager(svc, adapterCfg)
+		if err != nil {
+			slog.Error("init adapters", "error", err)
+			os.Exit(1)
+		}
+		adapterMgr.Start(ctx)
+		// Registered after pool.Close, so it runs first on shutdown (LIFO).
+		defer adapterMgr.Wait()
+		slog.Info("task adapters configured", "count", len(adapterCfg.Adapters))
+	}
+	app := &httpapi.App{Svc: svc, Cfg: cfg, Adapters: adapterMgr}
 	server := &http.Server{
 		Addr:              cfg.Host + ":" + itoa(cfg.Port),
 		Handler:           app.Handler(),

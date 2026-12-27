@@ -13,9 +13,11 @@ HOST ?= 127.0.0.1
 PORT ?= 8787
 MCP_HOST ?= 127.0.0.1
 MCP_PORT ?= 8788
+CB_ADAPTERS_FILE ?=
+CB_ADAPTERS_JSON ?=
 REPORT_DATABASE_URL ?= postgres://context_broker:context_broker@localhost:54329/context_broker_go_report
 
-export DATABASE_URL CB_ADMIN_TOKEN CB_WORKSPACE_ID HOST PORT MCP_HOST MCP_PORT
+export DATABASE_URL CB_ADMIN_TOKEN CB_WORKSPACE_ID HOST PORT MCP_HOST MCP_PORT CB_ADAPTERS_FILE CB_ADAPTERS_JSON
 
 .PHONY: build run mcp mcp-stdio migrate test test-race vet fmt smoke report results clean-results
 

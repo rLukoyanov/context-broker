@@ -1,0 +1,31 @@
+{
+  "adapters": [
+    {
+      "name": "tracker-http",
+      "type": "http",
+      "pool_id": "pool_replace_me",
+      "url": "https://tracker.example.com/api/tasks.json",
+      "source": "tracker",
+      "interval_seconds": 30,
+      "timeout_seconds": 10,
+      "tasks_path": "items",
+      "headers": {
+        "Authorization": "Bearer CHANGE_ME"
+      },
+      "field_map": {
+        "external_id": "key",
+        "title": "fields.summary",
+        "goal": "fields.description",
+        "priority": "fields.priority",
+        "external_url": "url",
+        "metadata": "meta"
+      },
+      "defaults": {
+        "capabilities": ["repo:shop", "lang:go"],
+        "verification": {"mode": "evidence", "required_evidence": ["tests"]},
+        "value": 1.0,
+        "priority": 50
+      }
+    }
+  ]
+}

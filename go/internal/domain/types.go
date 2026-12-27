@@ -116,6 +116,12 @@ type TaskRow struct {
 	FailedAt           *time.Time
 	CancelledAt        *time.Time
 	Revision           int
+	// Origin: "api" for tasks created via the regular control plane, or the
+	// adapter/source name for externally supplied tasks.
+	Source           string
+	ExternalID       *string
+	ExternalURL      *string
+	ExternalMetadata json.RawMessage
 	// Derived fields.
 	Dependencies []string
 	BlockedBy    []string
@@ -145,6 +151,10 @@ type TaskView struct {
 	Revision           int                `json:"revision"`
 	CreatedAt          time.Time          `json:"created_at"`
 	UpdatedAt          time.Time          `json:"updated_at"`
+	Source             string             `json:"source"`
+	ExternalID         *string            `json:"external_id,omitempty"`
+	ExternalURL        *string            `json:"external_url,omitempty"`
+	ExternalMetadata   json.RawMessage    `json:"external_metadata,omitempty"`
 }
 
 type ArtifactRow struct {
@@ -383,6 +393,14 @@ func (p PoolRow) View() PoolView {
 }
 
 func (t TaskRow) View() TaskView {
+	source := t.Source
+	if source == "" {
+		source = "api"
+	}
+	var externalMeta json.RawMessage
+	if len(t.ExternalMetadata) > 0 && string(t.ExternalMetadata) != "{}" && string(t.ExternalMetadata) != "null" {
+		externalMeta = t.ExternalMetadata
+	}
 	return TaskView{
 		ID: t.ID, PoolID: t.PoolID, Title: t.Title, Goal: t.Goal,
 		Constraints: nonNil(t.Constraints), AcceptanceCriteria: nonNil(t.AcceptanceCriteria),
@@ -392,6 +410,7 @@ func (t TaskRow) View() TaskView {
 		Verification: t.Verification, MaxFailures: t.MaxFailures, AttemptsStarted: t.AttemptsStarted,
 		Failures: t.Failures, Releases: t.Releases, BlockedBy: nonNil(t.BlockedBy),
 		Revision: t.Revision, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+		Source: source, ExternalID: t.ExternalID, ExternalURL: t.ExternalURL, ExternalMetadata: externalMeta,
 	}
 }
 

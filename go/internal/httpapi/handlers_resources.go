@@ -401,9 +401,11 @@ func (a *App) registerTaskRoutes(mux *http.ServeMux) {
 			return
 		}
 		filters := map[string]string{
-			"pool_id":    r.URL.Query().Get("pool_id"),
-			"status":     r.URL.Query().Get("status"),
-			"capability": r.URL.Query().Get("capability"),
+			"pool_id":     r.URL.Query().Get("pool_id"),
+			"status":      r.URL.Query().Get("status"),
+			"capability":  r.URL.Query().Get("capability"),
+			"source":      r.URL.Query().Get("source"),
+			"external_id": r.URL.Query().Get("external_id"),
 		}
 		if status := filters["status"]; status != "" {
 			switch status {

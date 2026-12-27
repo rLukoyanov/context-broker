@@ -282,6 +282,14 @@ func (s *Service) ListTasks(ctx context.Context, workspaceID string, filters map
 		args = append(args, string(b))
 		clauses = append(clauses, fmt.Sprintf("capabilities @> $%d::jsonb", len(args)))
 	}
+	if v := filters["source"]; v != "" {
+		args = append(args, v)
+		clauses = append(clauses, fmt.Sprintf("source=$%d", len(args)))
+	}
+	if v := filters["external_id"]; v != "" {
+		args = append(args, v)
+		clauses = append(clauses, fmt.Sprintf("external_id=$%d", len(args)))
+	}
 	if cursor != "" {
 		createdAt, id, err := decodeCursor(cursor)
 		if err != nil {

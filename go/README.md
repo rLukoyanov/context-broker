@@ -1,6 +1,6 @@
 # Context Broker — Go implementation (MVP)
 
-Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`.
+Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач: HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры (см. раздел 2.9).
 
 Go-сервис самодостаточен: для работы нужны только бинарник и PostgreSQL. Node.js/TypeScript в рантайме не используются.
 
@@ -17,6 +17,8 @@ cd go
 make migrate                 # применить встроенные миграции (или CB_AUTO_MIGRATE=true по умолчанию)
 make run                     # http://127.0.0.1:8787, MCP: http://127.0.0.1:8787/v1/mcp
 make mcp                     # отдельный MCP-сервер: http://127.0.0.1:8788/v1/mcp (и /mcp)
+# адаптеры: HTTP push работает сразу (POST /v1/adapters/http/tasks),
+# pull-адаптеры включаются через CB_ADAPTERS_FILE=adapters.json make run
 
 # Проверки
 make test                    # go test -race -count=1 ./...
@@ -55,6 +57,8 @@ go run ./cmd/context-broker
 | `CB_PRICE_OUTPUT_PER_MTOK` | `15.0` | $/1M output |
 | `CB_PRICE_CACHE_READ_PER_MTOK` | `0.3` | $/1M cache read |
 | `CB_PRICE_CACHE_WRITE_PER_MTOK` | `3.75` | $/1M cache write |
+| `CB_ADAPTERS_FILE` | — | Путь к JSON-файлу с pull-адаптерами (см. `adapters.example.json` и раздел 2.9) |
+| `CB_ADAPTERS_JSON` | — | Inline JSON с pull-адаптерами; имеет приоритет над `CB_ADAPTERS_FILE` |
 | `CB_ALLOWED_HOSTS`, `CB_ALLOWED_ORIGINS` | — | Загружаются в конфиг; в MVP не применяются (см. отличия) |
 
 Сессии создаются через `POST /v1/sessions` и получают одноразовый токен `cb_sess_...`; в БД хранится только его SHA-256. Runtime-эндпоинты и MCP принимают session-токен (и, где разрешено спекой, admin-токен); control plane — только admin.
@@ -74,8 +78,11 @@ cmd/cb-report          демо-сценарий → results/report.json + SVG/P
 migrations/            SQL схемы (//go:embed), раннер в internal/db
 internal/domain        чистые правила: типы/JSON-view, path-locks, context delta, scoring v0, compact-рендер
 internal/service       прикладной слой и транзакции: пулы, задачи, артефакты, сессии/манифест,
-                       планировщик, lease/верификация, решения, usage, метрики, идемпотентность
-internal/httpapi       REST /v1, auth, строгая валидация JSON, ошибки, MCP Streamable HTTP /v1/mcp
+                       планировщик, lease/верификация, решения, usage, метрики, идемпотентность,
+                       upsert внешних задач (UpsertExternalTask / CancelExternalTask)
+internal/adapters      адаптеры задач: конфиг pull-адаптеров, HTTP-поллер с field_map/defaults, Manager
+internal/httpapi       REST /v1, auth, строгая валидация JSON, ошибки, MCP Streamable HTTP /v1/mcp,
+                       HTTP push-адаптер /v1/adapters/http/* и статус /v1/adapters
 internal/notify        in-process notifier для long-poll next_task
 internal/config        env-конфиг
 internal/db            pgxpool, WithTx, embed-миграции с таблицей schema_migrations
@@ -176,7 +183,8 @@ blocked ──(все зависимости done)──▶ ready ──next_tas
 |---|---|---|
 | `GET /health` | без auth | `SELECT 1`, статус/версия |
 | `POST /v1/pools`, `GET /v1/pools`, `GET /v1/pools/{id}`, `PATCH /v1/pools/{id}` | admin | Пулы; PATCH требует `If-Match` (иначе `428 PRECONDITION_REQUIRED`), при несовпадении `412 REVISION_MISMATCH` |
-| `POST /v1/tasks`, `GET /v1/tasks`, `GET /v1/tasks/{id}`, `PATCH /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` | admin | Задачи; PATCH только для `blocked/ready` и с `If-Match`; фильтры списка `pool_id`, `status`, `capability`, `limit`, `cursor` |
+| `POST /v1/tasks`, `GET /v1/tasks`, `GET /v1/tasks/{id}`, `PATCH /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` | admin | Задачи; PATCH только для `blocked/ready` и с `If-Match`; фильтры списка `pool_id`, `status`, `capability`, `source`, `external_id`, `limit`, `cursor` |
+| `POST /v1/adapters/http/tasks`, `POST /v1/adapters/http/tasks/batch`, `POST /v1/adapters/http/tasks/cancel`, `GET /v1/adapters` | admin | HTTP push-адаптер задач, отмена внешней задачи, статус настроенных pull-адаптеров (раздел 2.9) |
 | `POST /v1/artifacts/versions`, `GET /v1/artifacts/{id}`, `GET /v1/artifacts/{id}/versions/{version}` | admin | Регистрация версий, метаданные (без content) |
 | `POST /v1/sessions`, `GET /v1/sessions/{id}`, `PATCH /v1/sessions/{id}`, `POST /v1/sessions/{id}/close` | admin (GET — владелец/admin) | Сессии; `frame` нельзя менять после первого lease (`409 FRAME_LOCKED`); `close` поддерживает `revoke_leases` |
 | `POST /v1/tasks/{id}/verifications` | admin | `passed`/`failed` для `verification_pending` |
@@ -264,6 +272,109 @@ CB_SESSION_TOKEN=cb_sess_ВАШ_ТОКЕН go run ./cmd/cb-mcp -transport stdio
 
 (Бинарник собирается `cd go && go build -o cb-mcp ./cmd/cb-mcp`; можно также указать `command: "go"`, `args: ["run", "./cmd/cb-mcp", "-transport", "stdio"]` и `cwd`.)
 
+### 2.9. Адаптеры задач (HTTP push и HTTP pull)
+
+Адаптеры поставляют задачи в пулы из внешних систем. Каждый адаптер нормализует вход в `ExternalTaskInput` и вызывает `service.UpsertExternalTask`, поэтому внешние задачи проходят ту же валидацию, что и `POST /v1/tasks`, и подчиняются тем же правилам планировщика, lease и верификации. У задачи появляются поля происхождения: `source` (`api` у обычных задач control plane), `external_id`, `external_url`, `external_metadata`; в PostgreSQL им соответствует миграция `0002_task_adapters.sql` с уникальным индексом `(workspace_id, source, external_id)` для непустого `external_id`.
+
+Правила upsert (одинаковые для push и pull):
+- новая пара `(source, external_id)` → задача создаётся (`created`, у одиночного push HTTP `201`);
+- существующая задача в `blocked`/`ready` → поля обновляются (`updated`, HTTP `200`), `revision += 1`; если содержимое не изменилось, запись в БД не выполняется (`unchanged`, revision не растёт — важно для частого polling);
+- задача в `leased`/`verification_pending`/`done`/`failed`/`cancelled` → не изменяется (`unchanged`), чтобы внешняя синхронизация не переписывала работу в полёте и историю;
+- пустой `external_id` в push → всегда создаётся новая задача; pull-адаптер при отсутствии `external_id` вычисляет стабильный `auto-<sha256[:16]>` из содержимого элемента;
+- создание/обновление, меняющее статус на `ready`, будит long-poll `next_task`; разные `source` с одинаковым `external_id` — разные задачи;
+- `source` — короткое ASCII-имя `[A-Za-z0-9_.:-]{1,100}` (например `http`, `github`, `jira-prod`).
+
+#### 2.9.1. HTTP push (работает без конфигурации)
+
+Любая система может присылать задачи JSON-ом, используя admin Bearer-токен:
+
+```bash
+# Одна задача (идемпотентно по source + external_id)
+curl -X POST http://127.0.0.1:8787/v1/adapters/http/tasks \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "source": "github",
+    "external_id": "acme/shop#42",
+    "external_url": "https://github.com/acme/shop/issues/42",
+    "pool_id": "pool_backend",
+    "title": "Fix login bug",
+    "goal": "Login fails on empty password",
+    "priority": 70, "value": 2,
+    "capabilities": ["testing"],
+    "context_needs": [{"ref": "repo://shop/auth/login.go", "necessity": "must", "operation": "edit"}],
+    "verification": {"mode": "evidence", "required_evidence": ["tests"]},
+    "metadata": {"repo": "shop", "labels": ["bug"]}
+  }'
+# → 201 {"action":"created","task":{...}}  (повтор с тем же external_id → 200 "updated" или "unchanged")
+
+# Батч до 200 задач; ошибки валидации не срывают остальные элементы
+curl -X POST http://127.0.0.1:8787/v1/adapters/http/tasks/batch \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"source":"http","tasks":[
+        {"external_id":"A-1","pool_id":"pool_backend","title":"Task A1"},
+        {"external_id":"A-2","pool_id":"pool_backend","title":"Task A2"}
+      ]}'
+# → 200 {"results":[...],"created":2,"updated":0,"unchanged":0,"failed":0}
+
+# Отмена внешней задачи (например, issue закрыли в трекере)
+curl -X POST http://127.0.0.1:8787/v1/adapters/http/tasks/cancel \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"source":"github","external_id":"acme/shop#42","reason":"closed upstream"}'
+```
+
+| Метод и путь | Тело | Ответ |
+|---|---|---|
+| `POST /v1/adapters/http/tasks` | `ExternalTaskInput` (поля как у `POST /v1/tasks` + `source`, `external_id`, `external_url`) | `{"action":"created\|updated\|unchanged","task":TaskView}` |
+| `POST /v1/adapters/http/tasks/batch` | `{"source":"http","tasks":[...]}` (1..200) | `{"results":[{"index","external_id","action","task"\|"error"}],"created","updated","unchanged","failed"}` |
+| `POST /v1/adapters/http/tasks/cancel` | `{"source","external_id","reason"}` | `{"task":TaskView}`; отменяет задачу и отзывает её активный/поданный lease; `404`, если внешняя задача не найдена |
+| `GET /v1/adapters` | — | `{"adapters":[Status...],"endpoints":{...}}` — настроенные pull-адаптеры и их последние прогоны |
+
+Найти внешние задачи можно через `GET /v1/tasks?source=github&external_id=...`; в `TaskView` возвращаются `source`, `external_id`, `external_url` и (если задано) `external_metadata`. Push-эндпоинты требуют admin-токен; выделенный ingest-токен (`cb_ing_`) остаётся задачей V1.
+
+#### 2.9.2. HTTP pull (поллер внешнего JSON-фида)
+
+Pull-адаптеры описываются JSON-файлом (`CB_ADAPTERS_FILE=adapters.example.json`) или inline JSON (`CB_ADAPTERS_JSON`), нормализуются при старте и запускаются фоновыми горутинами в `cmd/context-broker` (сразу первый опрос, затем каждые `interval_seconds`; останавливаются по SIGINT/SIGTERM). Пример — `adapters.example.json`:
+
+```json
+{
+  "adapters": [
+    {
+      "name": "tracker-http",
+      "type": "http",
+      "pool_id": "pool_backend",
+      "url": "https://tracker.example.com/api/tasks.json",
+      "source": "tracker",
+      "interval_seconds": 30,
+      "timeout_seconds": 10,
+      "tasks_path": "items",
+      "headers": {"Authorization": "Bearer CHANGE_ME"},
+      "field_map": {
+        "external_id": "key",
+        "title": "fields.summary",
+        "goal": "fields.description",
+        "priority": "fields.priority",
+        "external_url": "url",
+        "metadata": "meta"
+      },
+      "defaults": {
+        "capabilities": ["repo:shop", "lang:go"],
+        "verification": {"mode": "evidence", "required_evidence": ["tests"]},
+        "value": 1.0,
+        "priority": 50
+      }
+    }
+  ]
+}
+```
+
+- `type` — только `http` (MVP); `method` — `GET`; `headers` подмешиваются в запрос; `timeout_seconds` ограничивает запрос и ответ (лимит тела 8 MiB).
+- `tasks_path` — путь к массиву задач в ответе (точка-разделитель, можно `items` или `data.tasks`; `"."` — если корень ответа сам массив; по умолчанию `tasks`). Элементы — JSON-объекты; поля называются как в `ExternalTaskInput` (`external_id`, `title`, `goal`, `priority`, `value`, `capabilities`, `context_needs`, `verification`, ...).
+- `field_map` переопределяет поля задачи значениями из вложенных полей элемента (поддерживаются точки и индексы массивов: `fields.summary`, `items.0.title`); `defaults` подставляются для отсутствующих полей; `pool_id` и `source` всегда берутся из конфига адаптера. `external_id` может быть числом — он приводится к строке; если его нет, вычисляется стабильный `auto-<hash>`.
+- `enabled: false` отключает адаптер (он остаётся в `GET /v1/adapters`). Ошибка HTTP/JSON/сети записывается в `last_error`, не роняет сервер и повторяется на следующем тике; битые элементы считаются в `failed`, остальные импортируются. Повторный опрос идемпотентен: неизменённые задачи получают `unchanged` без revision bump.
+- `GET /v1/adapters` показывает по каждому адаптеру: `name`, `type`, `pool_id`, `url`, `source`, `enabled`, `interval_seconds`, `last_run_at`, `last_success_at`, `last_error`, `fetched`, `created`, `updated`, `unchanged`, `failed`. Если адаптеры не настроены, `adapters` — пустой массив.
+
+Расширение под конкретные системы (Jira, Linear, GitHub Issues, Sentry) сводится к реализации интерфейса `adapters.Source` (`Name()`, `PollOnce(ctx)`) или внешнему конвертеру, который присылает нормализованные задачи на push-эндпоинт; ядро планировщика и lease при этом не меняется.
+
 ---
 
 ## 3. Тесты и результаты
@@ -274,7 +385,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 32 теста:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 38 тестов:
 
 - `internal/domain/scoring_test.go` (6): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback.
 - `internal/httpapi/scheduler_test.go` (6): hot vs cold + lease limit; locality gate fallback; long-poll с пробуждением; `WAIT_TIMEOUT`; сериализация write scope и освобождение после release; `must_refresh` и инвалидация манифеста после complete.
@@ -284,6 +395,8 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/httpapi/mcp_test.go` (2): реальный MCP-клиент SDK через Streamable HTTP — `tools/list`, `peek_next`, `next_task` + replay, `get_context`, ACL-отказ, `complete_task` без/с evidence + replay, `report_usage`, манифест; отказ без токена и с admin-токеном.
 - `internal/httpapi/standalone_mcp_test.go` (1): отдельный `MCPHandler` на `/v1/mcp` и `/mcp` (401 без токена, 403 для admin, 8 инструментов, `peek_next`), а также MCP-сервер, созданный по session-токену для stdio (проверяется через in-memory transport: `tools/list` и `next_task`); отказ для admin/невалидного токена.
 - `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
+- `internal/adapters/adapters_test.go` (4): дефолты и валидация конфига pull-адаптеров, загрузка inline/файла, разрешение путей `field_map` (включая индексы массивов), маппинг элемента фида с `defaults`, авто-`external_id` и числовыми ID.
+- `internal/httpapi/adapters_test.go` (2): HTTP push — создание/обновление по `(source, external_id)`, независимость источников, `unchanged` для leased/cancelled без перезаписи, внешняя отмена с отзывом lease, валидация/авторизация, батч с частичными ошибками, `GET /v1/adapters`; HTTP pull — импорт фида с `field_map`/`defaults`, идемпотентный повторный опрос без revision bump, устойчивость к битому элементу, ошибка авторизации у источника, фоновый `Manager` и статус адаптера через `GET /v1/adapters`.
 
 Артефакты прогона лежат в `../results`:
 
@@ -311,7 +424,8 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - **`POST /v1/pools/{id}` PATCH с `budget`:** объект `budget` заменяется целиком (как в TS), `monthly_limit_usd` без поля сбрасывается в `null`.
 - **Миграции:** Go-раннер записывает имена файлов (`0001_init.sql`), но распознаёт zero-padding алиасы (`001_init.sql`) в `schema_migrations`, поэтому одна БД может использоваться и TS-, и Go-сервером без повторного применения схемы.
 - **Метрики:** `stale_context_incidents` и `conflict_incidents` всегда `0` — заглушки контракта, как и в TS.
-- **Не входит в MVP** (согласно промпту): UI/дашборд, batch-планировщик, ML/bandit, handoff/retire, prefetch, коннекторы (Jira/Linear/GitHub/Sentry), OAuth/SSO, перенос `eval/` и `pilot/` на Go.
+- **Адаптеры задач добавлены только в Go-версию** (в TS-эталоне их нет). Реализованы generic HTTP push и HTTP pull; специализированных коннекторов Jira/Linear/GitHub/Sentry и двусторонней синхронизации статусов (кроме `cancel` и обновления очереди) нет. Push-эндпоинты используют admin-токен (отдельного ingest-токена `cb_ing_` пока нет). Pull-адаптеры работают в процессе `cmd/context-broker`; при нескольких репликах они опрашивают источник параллельно (это безопасно благодаря upsert по `(source, external_id)`, но создаёт лишние запросы). Автоматической отмены задач, исчезнувших из фида, нет — для этого нужно явно вызвать `POST /v1/adapters/http/tasks/cancel`.
+- **Не входит в MVP** (согласно промпту): UI/дашборд, batch-планировщик, ML/bandit, handoff/retire, prefetch, OAuth/SSO, перенос `eval/` и `pilot/` на Go.
 
 ---
 
@@ -322,7 +436,8 @@ go/
 ├── go.mod / go.sum
 ├── Makefile
 ├── README.md
-├── migrations/                 # 0001_init.sql + embed.go
+├── adapters.example.json       # пример конфигурации HTTP pull-адаптеров
+├── migrations/                 # 0001_init.sql, 0002_task_adapters.sql + embed.go
 ├── scripts/render-charts.sh    # SVG → PNG через headless Chrome (если установлен)
 ├── scripts/make-summary.py     # генерация results/test-summary.md
 ├── cmd/
@@ -332,6 +447,7 @@ go/
 │   ├── cb-smoke/               # дымовой REST + MCP прогон
 │   └── cb-report/              # демо-сценарий и графики
 └── internal/
+    ├── adapters/               # Source, HTTPConfig, HTTPPoller, Manager (pull-адаптеры)
     ├── apperr/                 # коды и HTTP-статусы ошибок, JSON-конверт
     ├── config/                 # env-конфиг
     ├── db/                     # пул, транзакции, миграции
