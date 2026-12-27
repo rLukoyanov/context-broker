@@ -1,0 +1,50 @@
+{
+  "name": "context-broker",
+  "version": "0.1.0",
+  "description": "Context Broker MVP — context-aware pull task broker for AI agents",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose down",
+    "db:logs": "docker compose logs -f db",
+    "db:migrate": "tsx src/migrate-cli.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "smoke": "tsx scripts/smoke.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.eval.json",
+    "eval:sim": "tsx eval/run-simulation.ts",
+    "pilot:real": "tsx pilot/run-real-pilot.ts",
+    "pilot:report": "tsx pilot/aggregate-real-pilot.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/express": "^2.0.3",
+    "@modelcontextprotocol/node": "^2.1.3",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "diff": "^10.0.1",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/diff": "^7.0.2",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.5",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20.3"
+  }
+}

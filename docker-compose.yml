@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:17.6
+    container_name: context-broker-db
+    environment:
+      POSTGRES_USER: context_broker
+      POSTGRES_PASSWORD: context_broker
+      POSTGRES_DB: context_broker
+    ports:
+      - "54329:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U context_broker -d context_broker"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - context_broker_pgdata:/var/lib/postgresql/data
+volumes:
+  context_broker_pgdata:

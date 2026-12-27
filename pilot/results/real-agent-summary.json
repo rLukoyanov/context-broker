@@ -1,0 +1,222 @@
+{
+  "generated_at": "2026-12-26T18:39:35.835Z",
+  "models": [
+    "opencode-go/deepseek-v4.1-flash"
+  ],
+  "methodology": {
+    "tasks_per_arm_per_run": 8,
+    "workers": 2,
+    "arms": [
+      "baseline",
+      "broker"
+    ],
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "files": [
+      "real-agent-seed-1.json",
+      "real-agent-seed-2.json",
+      "real-agent-seed-3.json",
+      "real-agent-seed-4.json",
+      "real-agent-seed-5.json"
+    ]
+  },
+  "per_seed": [
+    {
+      "seed": 1,
+      "verified_baseline": 8,
+      "verified_broker": 8,
+      "pass_baseline": 1,
+      "pass_broker": 1,
+      "attempts_baseline": 8,
+      "attempts_broker": 8,
+      "cost_baseline": 1.619691,
+      "cost_broker": 1.307171,
+      "cvt_baseline": 0.202461,
+      "cvt_broker": 0.163396,
+      "abs_diff_usd": 0.03906499999999999,
+      "relative_change": 0.19295074113039049,
+      "tokens_baseline": {
+        "input": 57115,
+        "cache_read": 480256,
+        "output": 4122,
+        "total": 541493
+      },
+      "tokens_broker": {
+        "input": 29666,
+        "cache_read": 436480,
+        "output": 3789,
+        "total": 469935
+      },
+      "turns_baseline": 34,
+      "turns_broker": 30
+    },
+    {
+      "seed": 2,
+      "verified_baseline": 8,
+      "verified_broker": 8,
+      "pass_baseline": 1,
+      "pass_broker": 1,
+      "attempts_baseline": 8,
+      "attempts_broker": 8,
+      "cost_baseline": 1.515114,
+      "cost_broker": 1.504724,
+      "cvt_baseline": 0.189389,
+      "cvt_broker": 0.188091,
+      "abs_diff_usd": 0.0012979999999999936,
+      "relative_change": 0.006853618742376767,
+      "tokens_baseline": {
+        "input": 36164,
+        "cache_read": 502144,
+        "output": 4209,
+        "total": 542517
+      },
+      "tokens_broker": {
+        "input": 38930,
+        "cache_read": 464128,
+        "output": 4091,
+        "total": 507149
+      },
+      "turns_baseline": 35,
+      "turns_broker": 32
+    },
+    {
+      "seed": 3,
+      "verified_baseline": 8,
+      "verified_broker": 8,
+      "pass_baseline": 1,
+      "pass_broker": 1,
+      "attempts_baseline": 8,
+      "attempts_broker": 8,
+      "cost_baseline": 1.753084,
+      "cost_broker": 1.556796,
+      "cvt_baseline": 0.219136,
+      "cvt_broker": 0.1946,
+      "abs_diff_usd": 0.024536000000000002,
+      "relative_change": 0.1119669976635514,
+      "tokens_baseline": {
+        "input": 55028,
+        "cache_read": 483840,
+        "output": 4220,
+        "total": 543088
+      },
+      "tokens_broker": {
+        "input": 39885,
+        "cache_read": 499968,
+        "output": 4261,
+        "total": 544114
+      },
+      "turns_baseline": 37,
+      "turns_broker": 34
+    },
+    {
+      "seed": 4,
+      "verified_baseline": 8,
+      "verified_broker": 8,
+      "pass_baseline": 1,
+      "pass_broker": 1,
+      "attempts_baseline": 8,
+      "attempts_broker": 8,
+      "cost_baseline": 1.42003,
+      "cost_broker": 1.458413,
+      "cvt_baseline": 0.177504,
+      "cvt_broker": 0.182302,
+      "abs_diff_usd": -0.004797999999999997,
+      "relative_change": -0.027030376780241554,
+      "tokens_baseline": {
+        "input": 31239,
+        "cache_read": 509696,
+        "output": 4530,
+        "total": 545465
+      },
+      "tokens_broker": {
+        "input": 38225,
+        "cache_read": 429568,
+        "output": 3907,
+        "total": 471700
+      },
+      "turns_baseline": 37,
+      "turns_broker": 30
+    },
+    {
+      "seed": 5,
+      "verified_baseline": 8,
+      "verified_broker": 8,
+      "pass_baseline": 1,
+      "pass_broker": 1,
+      "attempts_baseline": 8,
+      "attempts_broker": 8,
+      "cost_baseline": 1.726701,
+      "cost_broker": 1.478913,
+      "cvt_baseline": 0.215838,
+      "cvt_broker": 0.184864,
+      "abs_diff_usd": 0.030974,
+      "relative_change": 0.1435057774812591,
+      "tokens_baseline": {
+        "input": 56400,
+        "cache_read": 486912,
+        "output": 4639,
+        "total": 547951
+      },
+      "tokens_broker": {
+        "input": 38543,
+        "cache_read": 427776,
+        "output": 4016,
+        "total": 470335
+      },
+      "turns_baseline": 40,
+      "turns_broker": 30
+    }
+  ],
+  "aggregate": {
+    "runs": 5,
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "wins": 4,
+    "losses": 1,
+    "ties": 0,
+    "verified_baseline": 40,
+    "verified_broker": 40,
+    "total_cost_baseline": 8.03462,
+    "total_cost_broker": 7.306017,
+    "overall_cvt_baseline": 0.2008655,
+    "overall_cvt_broker": 0.182650425,
+    "overall_relative_change": 0.09068294455742772,
+    "mean_cvt_baseline": 0.20086560000000003,
+    "mean_cvt_broker": 0.1826506,
+    "mean_relative_change": 0.08564935164746725,
+    "median_relative_change": 0.1119669976635514,
+    "relative_change_ci95": [
+      0.013695959277493753,
+      0.1569760069773701
+    ],
+    "mean_paired_diff_usd": 0.018215,
+    "tokens_baseline": {
+      "input": 235946,
+      "cache_read": 2462848,
+      "output": 21720,
+      "total": 2720514
+    },
+    "tokens_broker": {
+      "input": 185249,
+      "cache_read": 2257920,
+      "output": 20064,
+      "total": 2463233
+    },
+    "turns_baseline": 183,
+    "turns_broker": 156,
+    "attempts_baseline": 40,
+    "attempts_broker": 40,
+    "pass_rate_baseline": 1,
+    "pass_rate_broker": 1
+  }
+}

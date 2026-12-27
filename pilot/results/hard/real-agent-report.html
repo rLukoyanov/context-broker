@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Context Broker — real-agent pilot</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;margin:32px auto;max-width:1180px;padding:0 20px;color:#1c2430;line-height:1.45}
+h1{font-size:26px;margin:0 0 6px}h2{font-size:18px;margin:28px 0 10px}
+.meta{color:#57606a;margin-bottom:18px}.card{border:1px solid #d0d7de;border-radius:10px;padding:18px 20px;margin:16px 0;background:#fbfcfd}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{border-bottom:1px solid #d8dee4;padding:8px 6px;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{background:#f3f5f7}.good{color:#0a7d32;font-weight:600}.bad{color:#c62828;font-weight:600}
+.total td{font-weight:700;background:#f6f8fa}img{max-width:100%;height:auto;border:1px solid #e1e4e8;border-radius:10px;background:white}
+code{background:#eff2f5;padding:1px 5px;border-radius:4px}.small{font-size:12px;color:#57606a}
+</style></head><body>
+<h1>Context Broker — real-agent pilot</h1>
+<div class="meta">Claude Code CLI · model <code>opencode-go/deepseek-v4.1-flash</code> · seeds 1, 2, 3 · 16 tasks per arm per seed · 2 agents</div>
+<div class="card"><img src="real-agent-chart.png" alt="CVT comparison chart"></div>
+<div class="card"><table>
+<thead><tr><th>Seed</th><th>Verified (base / broker)</th><th>CVT base</th><th>CVT broker</th><th>Δ CVT</th><th>Cost base</th><th>Cost broker</th><th>Uncached input</th><th>Cache read</th></tr></thead>
+<tbody><tr>
+<td>1</td>
+<td>16 / 16</td>
+<td>$0.3476</td>
+<td>$0.3039</td>
+<td class="good">−12.6%</td>
+<td>$5.5614</td>
+<td>$4.8626</td>
+<td>62,843 → 48,204</td>
+<td>1,337,344 → 1,186,688</td>
+</tr>
+<tr>
+<td>2</td>
+<td>16 / 16</td>
+<td>$0.3291</td>
+<td>$0.2893</td>
+<td class="good">−12.1%</td>
+<td>$5.2649</td>
+<td>$4.6291</td>
+<td>56,668 → 51,987</td>
+<td>1,279,488 → 1,032,448</td>
+</tr>
+<tr>
+<td>3</td>
+<td>16 / 16</td>
+<td>$0.3301</td>
+<td>$0.3221</td>
+<td class="good">−2.4%</td>
+<td>$5.2822</td>
+<td>$5.1528</td>
+<td>57,115 → 68,896</td>
+<td>1,294,336 → 1,036,032</td>
+</tr>
+<tr class="total"><td>All runs</td><td>48 / 48</td><td>$0.3356</td><td>$0.3051</td><td class="good">−9.1%</td><td>$16.1086</td><td>$14.6445</td><td>176,626 → 169,087</td><td>3,911,168 → 3,255,168</td></tr>
+</tbody></table></div>
+<div class="card">
+<strong>CVT change:</strong> mean <span class="good">9.0%</span>,
+median 12.1%,
+95% bootstrap CI [2.4%, 12.6%],
+overall cost-weighted 9.1%;
+wins/losses/ties 3/0/0.<br>
+<strong>Pass rate:</strong> 100.0% baseline vs 100.0% broker.
+</div>
+<p class="small">Small-n pilot: 16 tasks/arm/seed, one model, harness calls the broker via REST; agent does not call MCP tools directly. Not a statistically powered benchmark. Raw details: <code>real-agent-seed-&lt;n&gt;.json</code> and <code>real-agent-summary.json</code>.</p>
+</body></html>

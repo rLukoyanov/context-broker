@@ -1,0 +1,312 @@
+package domain
+
+import "encoding/json"
+
+type ArtifactVersionInput struct {
+	ArtifactID  string         `json:"artifact_id"`
+	Ref         string         `json:"ref"`
+	Kind        string         `json:"kind"`
+	Version     string         `json:"version"`
+	SizeTokens  int            `json:"size_tokens"`
+	Content     *string        `json:"content"`
+	ContentURI  *string        `json:"content_uri"`
+	ContentType *string        `json:"content_type"`
+	ACL         []string       `json:"acl"`
+	Trust       string         `json:"trust"`
+	Metadata    map[string]any `json:"metadata"`
+}
+
+type BudgetInput struct {
+	Currency        string   `json:"currency"`
+	MonthlyLimitUSD *float64 `json:"monthly_limit_usd"`
+}
+
+type SLAInput struct {
+	TargetWaitSeconds   *int     `json:"target_wait_seconds"`
+	AgingBoostPerMinute *float64 `json:"aging_boost_per_minute"`
+}
+
+type PoolCreateInput struct {
+	Name                string              `json:"name"`
+	Description         *string             `json:"description"`
+	Enabled             *bool               `json:"enabled"`
+	AllowedCapabilities []string            `json:"allowed_capabilities"`
+	AllowedModels       []string            `json:"allowed_models"`
+	MaxActiveLeases     *int                `json:"max_active_leases"`
+	PerSessionMaxLeases *int                `json:"per_session_max_leases"`
+	LeaseTTLSeconds     *int                `json:"lease_ttl_seconds"`
+	LeaseMaxSeconds     *int                `json:"lease_max_seconds"`
+	DefaultMaxFailures  *int                `json:"default_max_failures"`
+	MaxReleasesPerTask  *int                `json:"max_releases_per_task"`
+	DefaultVerification *VerificationPolicy `json:"default_verification"`
+	Budget              *BudgetInput        `json:"budget"`
+	SLA                 *SLAInput           `json:"sla"`
+	FairnessGroup       *string             `json:"fairness_group"`
+	QuotaWeight         *float64            `json:"quota_weight"`
+}
+
+type PoolPatchInput struct {
+	Name                *string             `json:"name"`
+	Description         *string             `json:"description"`
+	Enabled             *bool               `json:"enabled"`
+	AllowedCapabilities *[]string           `json:"allowed_capabilities"`
+	AllowedModels       *[]string           `json:"allowed_models"`
+	MaxActiveLeases     *int                `json:"max_active_leases"`
+	PerSessionMaxLeases *int                `json:"per_session_max_leases"`
+	LeaseTTLSeconds     *int                `json:"lease_ttl_seconds"`
+	LeaseMaxSeconds     *int                `json:"lease_max_seconds"`
+	DefaultMaxFailures  *int                `json:"default_max_failures"`
+	MaxReleasesPerTask  *int                `json:"max_releases_per_task"`
+	DefaultVerification *VerificationPolicy `json:"default_verification"`
+	Budget              *BudgetInput        `json:"budget"`
+	SLA                 *SLAInput           `json:"sla"`
+	FairnessGroup       *string             `json:"fairness_group"`
+	QuotaWeight         *float64            `json:"quota_weight"`
+}
+
+type TaskCreateInput struct {
+	PoolID             string              `json:"pool_id"`
+	Title              string              `json:"title"`
+	Goal               *string             `json:"goal"`
+	Constraints        []string            `json:"constraints"`
+	AcceptanceCriteria []string            `json:"acceptance_criteria"`
+	Priority           *int                `json:"priority"`
+	Value              *float64            `json:"value"`
+	DeadlineAt         *string             `json:"deadline_at"`
+	Capabilities       []string            `json:"capabilities"`
+	ContextNeeds       []ContextNeed       `json:"context_needs"`
+	Dependencies       []string            `json:"dependencies"`
+	WriteScope         *[]string           `json:"write_scope"`
+	Verification       *VerificationPolicy `json:"verification"`
+	MaxFailures        *int                `json:"max_failures"`
+	Metadata           map[string]any      `json:"metadata"`
+}
+
+type TaskPatchInput struct {
+	Title              *string             `json:"title"`
+	Goal               *string             `json:"goal"`
+	Constraints        *[]string           `json:"constraints"`
+	AcceptanceCriteria *[]string           `json:"acceptance_criteria"`
+	Priority           *int                `json:"priority"`
+	Value              *float64            `json:"value"`
+	DeadlineAt         json.RawMessage     `json:"deadline_at"`
+	Capabilities       *[]string           `json:"capabilities"`
+	ContextNeeds       *[]ContextNeed      `json:"context_needs"`
+	Dependencies       *[]string           `json:"dependencies"`
+	WriteScope         *[]string           `json:"write_scope"`
+	Verification       *VerificationPolicy `json:"verification"`
+	MaxFailures        *int                `json:"max_failures"`
+}
+
+type CancelInput struct {
+	Reason string `json:"reason"`
+}
+
+type SessionBudgetInput struct {
+	LimitUSD  *float64 `json:"limit_usd"`
+	HardLimit *bool    `json:"hard_limit"`
+}
+
+type CacheInput struct {
+	State      *string  `json:"state"`
+	Confidence *float64 `json:"confidence"`
+}
+
+type ManifestEntryInput struct {
+	ArtifactID string      `json:"artifact_id"`
+	Version    string      `json:"version"`
+	State      string      `json:"state"`
+	Position   *string     `json:"position"`
+	Tokens     int         `json:"tokens"`
+	Cache      *CacheInput `json:"cache"`
+	LastTurn   *int        `json:"last_turn"`
+	LastReadAt *string     `json:"last_read_at"`
+}
+
+type InitialManifestInput struct {
+	UsedTokens int                  `json:"used_tokens"`
+	Entries    []ManifestEntryInput `json:"entries"`
+}
+
+type SessionCreateInput struct {
+	Agent                SessionAgent          `json:"agent"`
+	PoolIDs              []string              `json:"pool_ids"`
+	ACLSubjects          []string              `json:"acl_subjects"`
+	ContextWindowTokens  int                   `json:"context_window_tokens"`
+	ReservedOutputTokens *int                  `json:"reserved_output_tokens"`
+	TelemetryMode        *string               `json:"telemetry_mode"`
+	Frame                json.RawMessage       `json:"frame"`
+	Budget               *SessionBudgetInput   `json:"budget"`
+	InitialManifest      *InitialManifestInput `json:"initial_manifest"`
+}
+
+type SessionPatchInput struct {
+	PoolIDs     *[]string           `json:"pool_ids"`
+	ACLSubjects *[]string           `json:"acl_subjects"`
+	Frame       json.RawMessage     `json:"frame"`
+	Budget      *SessionBudgetInput `json:"budget"`
+}
+
+type SessionCloseInput struct {
+	RevokeLeases *bool  `json:"revoke_leases"`
+	Reason       string `json:"reason"`
+}
+
+type ManifestPutInput struct {
+	BaseRevision int                  `json:"base_revision"`
+	Source       *string              `json:"source"`
+	UsedTokens   int                  `json:"used_tokens"`
+	ObservedAt   *string              `json:"observed_at"`
+	Entries      []ManifestEntryInput `json:"entries"`
+}
+
+type ArtifactSeenInput struct {
+	ArtifactID string  `json:"artifact_id"`
+	Version    string  `json:"version"`
+	Tokens     *int    `json:"tokens"`
+	Position   *string `json:"position"`
+	CacheState *string `json:"cache_state"`
+}
+
+type UsageInput struct {
+	Provider              string `json:"provider"`
+	Model                 string `json:"model"`
+	UncachedInputTokens   int    `json:"uncached_input_tokens"`
+	CacheReadInputTokens  int    `json:"cache_read_input_tokens"`
+	CacheWriteInputTokens int    `json:"cache_write_input_tokens"`
+	OutputTokens          int    `json:"output_tokens"`
+}
+
+type ContextEventInput struct {
+	Type                string              `json:"type"`
+	At                  *string             `json:"at"`
+	Artifacts           []ArtifactSeenInput `json:"artifacts"`
+	ArtifactIDs         []string            `json:"artifact_ids"`
+	LeaseID             *string             `json:"lease_id"`
+	Usage               *UsageInput         `json:"usage"`
+	RetainedArtifactIDs *[]string           `json:"retained_artifact_ids"`
+}
+
+type ContextEventsInput struct {
+	Events []ContextEventInput `json:"events"`
+}
+
+type GetContextInput struct {
+	ArtifactID   string `json:"artifact_id"`
+	Ref          string `json:"ref"`
+	Version      string `json:"version"`
+	Mode         string `json:"mode"`
+	SinceVersion string `json:"since_version"`
+	MaxTokens    *int   `json:"max_tokens"`
+	Focus        string `json:"focus"`
+}
+
+type ArtifactRefInput struct {
+	ArtifactID string `json:"artifact_id"`
+	Version    string `json:"version"`
+	Tokens     *int   `json:"tokens"`
+}
+
+type CompactionInput struct {
+	RetainedArtifactIDs *[]string `json:"retained_artifact_ids"`
+}
+
+type ReportUsageInput struct {
+	LeaseID          *string            `json:"lease_id"`
+	Usage            *UsageInput        `json:"usage"`
+	ArtifactsRead    []ArtifactRefInput `json:"artifacts_read"`
+	ArtifactsWritten []ArtifactRefInput `json:"artifacts_written"`
+	Turns            *int               `json:"turns"`
+	Compaction       *CompactionInput   `json:"compaction"`
+	ContextReset     *bool              `json:"context_reset"`
+	RequestID        string             `json:"request_id"`
+}
+
+type NextTaskInput struct {
+	WaitSeconds *int     `json:"wait_seconds"`
+	PoolIDs     []string `json:"pool_ids"`
+	RequestID   string   `json:"request_id"`
+}
+
+type PeekNextInput struct {
+	PoolIDs       []string `json:"pool_ids"`
+	MaxCandidates *int     `json:"max_candidates"`
+}
+
+type HeartbeatInput struct {
+	FencingToken  int    `json:"fencing_token"`
+	ExtendSeconds *int   `json:"extend_seconds"`
+	RequestID     string `json:"request_id"`
+}
+
+type VerificationCheck struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Status      string `json:"status"`
+	EvidenceRef string `json:"evidence_ref"`
+}
+
+type CompleteVerificationInput struct {
+	Checks []VerificationCheck `json:"checks"`
+}
+
+type ArtifactTouched struct {
+	ArtifactID string `json:"artifact_id"`
+	Ref        string `json:"ref"`
+	ToVersion  string `json:"to_version"`
+	Change     string `json:"change"`
+}
+
+type CompleteTaskInput struct {
+	FencingToken     int                        `json:"fencing_token"`
+	Summary          string                     `json:"summary"`
+	Verification     *CompleteVerificationInput `json:"verification"`
+	ArtifactsTouched []ArtifactTouched          `json:"artifacts_touched"`
+	Usage            *UsageInput                `json:"usage"`
+	RequestID        string                     `json:"request_id"`
+}
+
+type FailTaskInput struct {
+	FencingToken   int      `json:"fencing_token"`
+	FailureClass   string   `json:"failure_class"`
+	Summary        string   `json:"summary"`
+	EvidenceRefs   []string `json:"evidence_refs"`
+	RetryRequested *bool    `json:"retry_requested"`
+	RequestID      string   `json:"request_id"`
+}
+
+type ReleaseTaskInput struct {
+	FencingToken int    `json:"fencing_token"`
+	Reason       string `json:"reason"`
+	Summary      string `json:"summary"`
+	RequestID    string `json:"request_id"`
+}
+
+type VerificationInput struct {
+	Status       string              `json:"status"`
+	Summary      *string             `json:"summary"`
+	EvidenceRefs []string            `json:"evidence_refs"`
+	Checks       []VerificationCheck `json:"checks"`
+	Reviewer     *string             `json:"reviewer"`
+}
+
+// MCP argument wrappers include lease_id in the schema/input.
+type RenewLeaseArgs struct {
+	LeaseID string `json:"lease_id"`
+	HeartbeatInput
+}
+
+type CompleteTaskArgs struct {
+	LeaseID string `json:"lease_id"`
+	CompleteTaskInput
+}
+
+type FailTaskArgs struct {
+	LeaseID string `json:"lease_id"`
+	FailTaskInput
+}
+
+type ReleaseTaskArgs struct {
+	LeaseID string `json:"lease_id"`
+	ReleaseTaskInput
+}

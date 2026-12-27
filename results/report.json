@@ -1,0 +1,721 @@
+{
+  "generated_at": "2026-12-27T07:06:37Z",
+  "workspace_id": "ws_report_1798355197870479000",
+  "pools": [
+    {
+      "id": "pool_c3d7afa508df4613",
+      "name": "backend-core",
+      "enabled": true,
+      "fairness_group": "platform",
+      "max_active_leases": 4,
+      "quota_weight": 1,
+      "task_counts": {
+        "done": 3,
+        "failed": 1,
+        "ready": 1
+      }
+    },
+    {
+      "id": "pool_19439564b31b8a64",
+      "name": "data-pipeline",
+      "enabled": true,
+      "fairness_group": "data",
+      "max_active_leases": 2,
+      "quota_weight": 2,
+      "task_counts": {
+        "cancelled": 1,
+        "done": 1,
+        "ready": 1
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task_7d1b1c67b9e6fb04",
+      "pool_id": "pool_c3d7afa508df4613",
+      "pool_name": "backend-core",
+      "title": "Fix flaky handler test",
+      "status": "done",
+      "priority": 98,
+      "value": 2.5,
+      "attempts_started": 2,
+      "failures": 1,
+      "releases": 0,
+      "failures_remaining": 2,
+      "verification_mode": "evidence",
+      "context_needs": 1
+    },
+    {
+      "id": "task_addf6630fab837b1",
+      "pool_id": "pool_c3d7afa508df4613",
+      "pool_name": "backend-core",
+      "title": "Integrate legacy importer",
+      "status": "failed",
+      "priority": 97,
+      "value": 1.5,
+      "attempts_started": 1,
+      "failures": 1,
+      "releases": 0,
+      "failures_remaining": 0,
+      "verification_mode": "evidence",
+      "context_needs": 1
+    },
+    {
+      "id": "task_91b6502dde2b91e4",
+      "pool_id": "pool_c3d7afa508df4613",
+      "pool_name": "backend-core",
+      "title": "Refactor bar module",
+      "status": "ready",
+      "priority": 95,
+      "value": 4,
+      "attempts_started": 0,
+      "failures": 0,
+      "releases": 0,
+      "failures_remaining": 3,
+      "verification_mode": "evidence",
+      "context_needs": 1
+    },
+    {
+      "id": "task_6ef2603dbd6ba890",
+      "pool_id": "pool_c3d7afa508df4613",
+      "pool_name": "backend-core",
+      "title": "Refresh architecture doc",
+      "status": "done",
+      "priority": 60,
+      "value": 2,
+      "attempts_started": 1,
+      "failures": 0,
+      "releases": 0,
+      "failures_remaining": 3,
+      "verification_mode": "external",
+      "context_needs": 1
+    },
+    {
+      "id": "task_77af1f2b3738845e",
+      "pool_id": "pool_c3d7afa508df4613",
+      "pool_name": "backend-core",
+      "title": "Write foo tests",
+      "status": "done",
+      "priority": 55,
+      "value": 3,
+      "attempts_started": 1,
+      "failures": 0,
+      "releases": 0,
+      "failures_remaining": 3,
+      "verification_mode": "evidence",
+      "context_needs": 2
+    },
+    {
+      "id": "task_45c1d89a30b48703",
+      "pool_id": "pool_19439564b31b8a64",
+      "pool_name": "data-pipeline",
+      "title": "Migrate orders table",
+      "status": "done",
+      "priority": 80,
+      "value": 5,
+      "attempts_started": 1,
+      "failures": 0,
+      "releases": 0,
+      "failures_remaining": 2,
+      "verification_mode": "evidence",
+      "context_needs": 0
+    },
+    {
+      "id": "task_afeb5390a2ecd908",
+      "pool_id": "pool_19439564b31b8a64",
+      "pool_name": "data-pipeline",
+      "title": "Backfill legacy rows",
+      "status": "cancelled",
+      "priority": 70,
+      "value": 2,
+      "attempts_started": 0,
+      "failures": 0,
+      "releases": 0,
+      "failures_remaining": 2,
+      "verification_mode": "evidence",
+      "context_needs": 0
+    },
+    {
+      "id": "task_b19fa03c13fb90eb",
+      "pool_id": "pool_19439564b31b8a64",
+      "pool_name": "data-pipeline",
+      "title": "Verify orders migration",
+      "status": "ready",
+      "priority": 60,
+      "value": 3,
+      "attempts_started": 0,
+      "failures": 0,
+      "releases": 0,
+      "failures_remaining": 2,
+      "verification_mode": "evidence",
+      "context_needs": 0
+    }
+  ],
+  "decisions": [
+    {
+      "id": "dec_be063d2bd197626d",
+      "session_label": "backend-agent-1",
+      "result": "leased",
+      "selected_task_id": "task_77af1f2b3738845e",
+      "selected_task": "Write foo tests",
+      "fallback": false,
+      "reason_codes": [
+        "AFFINITY_HOT",
+        "LOW_DELTA"
+      ],
+      "manifest_revision": 1,
+      "candidates": [
+        {
+          "task_id": "task_77af1f2b3738845e",
+          "task_title": "Write foo tests",
+          "pool_name": "backend-core",
+          "rank": 1,
+          "chosen": true,
+          "score": 31.31591339094802,
+          "fallback": false,
+          "reason_codes": [
+            "AFFINITY_HOT",
+            "LOW_DELTA"
+          ],
+          "components": {
+            "cost_add_usd": 0.0063,
+            "cost_carry_usd": 0.00378,
+            "cost_compute_usd": 0.045375,
+            "cost_rework_usd": 0.013436,
+            "cost_switch_usd": 0,
+            "p_success": 0.74,
+            "risk_penalty_usd": 0.002,
+            "score": 31.315913,
+            "value": 3.000001
+          }
+        },
+        {
+          "task_id": "task_6ef2603dbd6ba890",
+          "task_title": "Refresh architecture doc",
+          "pool_name": "backend-core",
+          "rank": 2,
+          "chosen": false,
+          "score": 24.59406056533964,
+          "fallback": false,
+          "reason_codes": [
+            "LOW_DELTA"
+          ],
+          "components": {
+            "cost_add_usd": 0.0012,
+            "cost_carry_usd": 0.00072,
+            "cost_compute_usd": 0.039,
+            "cost_rework_usd": 0.012703,
+            "cost_switch_usd": 0,
+            "p_success": 0.684,
+            "risk_penalty_usd": 0.002,
+            "score": 24.594061,
+            "value": 2.000001
+          }
+        },
+        {
+          "task_id": "task_7d1b1c67b9e6fb04",
+          "task_title": "Fix flaky handler test",
+          "pool_name": "backend-core",
+          "rank": 3,
+          "chosen": false,
+          "score": 19.200004515999996,
+          "fallback": false,
+          "reason_codes": [
+            "HIGH_VALUE",
+            "LOW_DELTA"
+          ],
+          "components": {
+            "cost_add_usd": 0.0063,
+            "cost_carry_usd": 0.00378,
+            "cost_compute_usd": 0.045375,
+            "cost_rework_usd": 0.02067,
+            "cost_switch_usd": 0,
+            "p_success": 0.6,
+            "risk_penalty_usd": 0.002,
+            "score": 19.200005,
+            "value": 2.500001
+          }
+        }
+      ],
+      "created_at": "2026-12-27T11:06:37.958022+04:00"
+    },
+    {
+      "id": "dec_6211d9967fd284cc",
+      "session_label": "backend-agent-1",
+      "result": "leased",
+      "selected_task_id": "task_6ef2603dbd6ba890",
+      "selected_task": "Refresh architecture doc",
+      "fallback": false,
+      "reason_codes": [
+        "LOW_DELTA"
+      ],
+      "manifest_revision": 1,
+      "candidates": [
+        {
+          "task_id": "task_6ef2603dbd6ba890",
+          "task_title": "Refresh architecture doc",
+          "pool_name": "backend-core",
+          "rank": 1,
+          "chosen": true,
+          "score": 24.594064832817956,
+          "fallback": false,
+          "reason_codes": [
+            "LOW_DELTA"
+          ],
+          "components": {
+            "cost_add_usd": 0.0012,
+            "cost_carry_usd": 0.00072,
+            "cost_compute_usd": 0.039,
+            "cost_rework_usd": 0.012703,
+            "cost_switch_usd": 0,
+            "p_success": 0.684,
+            "risk_penalty_usd": 0.002,
+            "score": 24.594065,
+            "value": 2.000001
+          }
+        },
+        {
+          "task_id": "task_7d1b1c67b9e6fb04",
+          "task_title": "Fix flaky handler test",
+          "pool_name": "backend-core",
+          "rank": 2,
+          "chosen": false,
+          "score": 19.200007847520002,
+          "fallback": false,
+          "reason_codes": [
+            "HIGH_VALUE",
+            "LOW_DELTA"
+          ],
+          "components": {
+            "cost_add_usd": 0.0063,
+            "cost_carry_usd": 0.00378,
+            "cost_compute_usd": 0.045375,
+            "cost_rework_usd": 0.02067,
+            "cost_switch_usd": 0,
+            "p_success": 0.6,
+            "risk_penalty_usd": 0.002,
+            "score": 19.200008,
+            "value": 2.500001
+          }
+        },
+        {
+          "task_id": "task_addf6630fab837b1",
+          "task_title": "Integrate legacy importer",
+          "pool_name": "backend-core",
+          "rank": 3,
+          "chosen": false,
+          "score": 11.520004475616,
+          "fallback": false,
+          "reason_codes": [
+            "HIGH_VALUE",
+            "LOW_DELTA"
+          ],
+          "components": {
+            "cost_add_usd": 0.0063,
+            "cost_carry_usd": 0.00378,
+            "cost_compute_usd": 0.045375,
+            "cost_rework_usd": 0.02067,
+            "cost_switch_usd": 0,
+            "p_success": 0.6,
+            "risk_penalty_usd": 0.002,
+            "score": 11.520004,
+            "value": 1.500001
+          }
+        }
+      ],
+      "created_at": "2026-12-27T11:06:37.978844+04:00"
+    },
+    {
+      "id": "dec_ceaec339423ae5ad",
+      "session_label": "backend-agent-1",
+      "result": "leased",
+      "selected_task_id": "task_7d1b1c67b9e6fb04",
+      "selected_task": "Fix flaky handler test",
+      "fallback": true,
+      "reason_codes": [
+        "FALLBACK_PRIORITY",
+        "HIGH_VALUE",
+        "LOCALITY_GATE_FALLBACK"
+      ],
+      "manifest_revision": 2,
+      "candidates": [
+        {
+          "task_id": "task_7d1b1c67b9e6fb04",
+          "task_title": "Fix flaky handler test",
+          "pool_name": "backend-core",
+          "rank": 1,
+          "chosen": true,
+          "score": 98.000056,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY",
+            "HIGH_VALUE",
+            "LOCALITY_GATE_FALLBACK"
+          ]
+        },
+        {
+          "task_id": "task_addf6630fab837b1",
+          "task_title": "Integrate legacy importer",
+          "pool_name": "backend-core",
+          "rank": 2,
+          "chosen": false,
+          "score": 97.000054,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY",
+            "HIGH_VALUE",
+            "LOCALITY_GATE_FALLBACK"
+          ]
+        },
+        {
+          "task_id": "task_91b6502dde2b91e4",
+          "task_title": "Refactor bar module",
+          "pool_name": "backend-core",
+          "rank": 3,
+          "chosen": false,
+          "score": 95.000064,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY",
+            "HIGH_VALUE",
+            "LOCALITY_GATE_FALLBACK"
+          ]
+        }
+      ],
+      "created_at": "2026-12-27T11:06:37.99722+04:00"
+    },
+    {
+      "id": "dec_6f3c63fff0625278",
+      "session_label": "backend-agent-1",
+      "result": "leased",
+      "selected_task_id": "task_7d1b1c67b9e6fb04",
+      "selected_task": "Fix flaky handler test",
+      "fallback": true,
+      "reason_codes": [
+        "FALLBACK_PRIORITY",
+        "HIGH_VALUE",
+        "LOCALITY_GATE_FALLBACK"
+      ],
+      "manifest_revision": 2,
+      "candidates": [
+        {
+          "task_id": "task_7d1b1c67b9e6fb04",
+          "task_title": "Fix flaky handler test",
+          "pool_name": "backend-core",
+          "rank": 1,
+          "chosen": true,
+          "score": 98.000066,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY",
+            "HIGH_VALUE",
+            "LOCALITY_GATE_FALLBACK"
+          ]
+        },
+        {
+          "task_id": "task_addf6630fab837b1",
+          "task_title": "Integrate legacy importer",
+          "pool_name": "backend-core",
+          "rank": 2,
+          "chosen": false,
+          "score": 97.000064,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY",
+            "HIGH_VALUE",
+            "LOCALITY_GATE_FALLBACK"
+          ]
+        },
+        {
+          "task_id": "task_91b6502dde2b91e4",
+          "task_title": "Refactor bar module",
+          "pool_name": "backend-core",
+          "rank": 3,
+          "chosen": false,
+          "score": 95.000073,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY",
+            "HIGH_VALUE",
+            "LOCALITY_GATE_FALLBACK"
+          ]
+        }
+      ],
+      "created_at": "2026-12-27T11:06:38.008493+04:00"
+    },
+    {
+      "id": "dec_af61e3482fa28656",
+      "session_label": "backend-agent-1",
+      "result": "leased",
+      "selected_task_id": "task_addf6630fab837b1",
+      "selected_task": "Integrate legacy importer",
+      "fallback": true,
+      "reason_codes": [
+        "FALLBACK_PRIORITY",
+        "HIGH_VALUE",
+        "LOCALITY_GATE_FALLBACK"
+      ],
+      "manifest_revision": 2,
+      "candidates": [
+        {
+          "task_id": "task_addf6630fab837b1",
+          "task_title": "Integrate legacy importer",
+          "pool_name": "backend-core",
+          "rank": 1,
+          "chosen": true,
+          "score": 97.000074,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY",
+            "HIGH_VALUE",
+            "LOCALITY_GATE_FALLBACK"
+          ]
+        },
+        {
+          "task_id": "task_91b6502dde2b91e4",
+          "task_title": "Refactor bar module",
+          "pool_name": "backend-core",
+          "rank": 2,
+          "chosen": false,
+          "score": 95.000084,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY",
+            "HIGH_VALUE",
+            "LOCALITY_GATE_FALLBACK"
+          ]
+        }
+      ],
+      "created_at": "2026-12-27T11:06:38.021488+04:00"
+    },
+    {
+      "id": "dec_cefa3b1c0e7dfd19",
+      "session_label": "data-agent-1",
+      "result": "leased",
+      "selected_task_id": "task_45c1d89a30b48703",
+      "selected_task": "Migrate orders table",
+      "fallback": true,
+      "reason_codes": [
+        "FALLBACK_PRIORITY",
+        "HIGH_VALUE"
+      ],
+      "manifest_revision": 0,
+      "candidates": [
+        {
+          "task_id": "task_45c1d89a30b48703",
+          "task_title": "Migrate orders table",
+          "pool_name": "data-pipeline",
+          "rank": 1,
+          "chosen": true,
+          "score": 80.000082,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY",
+            "HIGH_VALUE"
+          ]
+        },
+        {
+          "task_id": "task_afeb5390a2ecd908",
+          "task_title": "Backfill legacy rows",
+          "pool_name": "data-pipeline",
+          "rank": 2,
+          "chosen": false,
+          "score": 70.00008,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY"
+          ]
+        }
+      ],
+      "created_at": "2026-12-27T11:06:38.032956+04:00"
+    },
+    {
+      "id": "dec_1371e2be0b89f0f7",
+      "session_label": "data-agent-1",
+      "result": "preview",
+      "selected_task_id": "",
+      "selected_task": "",
+      "fallback": true,
+      "reason_codes": [
+        "FALLBACK_PRIORITY"
+      ],
+      "manifest_revision": 0,
+      "candidates": [
+        {
+          "task_id": "task_b19fa03c13fb90eb",
+          "task_title": "Verify orders migration",
+          "pool_name": "data-pipeline",
+          "rank": 1,
+          "chosen": false,
+          "score": 60.000093,
+          "fallback": true,
+          "reason_codes": [
+            "FALLBACK_PRIORITY"
+          ]
+        }
+      ],
+      "created_at": "2026-12-27T11:06:38.049656+04:00"
+    }
+  ],
+  "metrics": {
+    "by_assurance": [
+      {
+        "assurance": "evidence",
+        "cost_per_verified_task_usd": 0.04302,
+        "verified_tasks": 3
+      },
+      {
+        "assurance": "external",
+        "cost_per_verified_task_usd": 0.0183,
+        "verified_tasks": 1
+      }
+    ],
+    "conflict_incidents": 0,
+    "cost_per_verified_task_usd": 0.03684,
+    "fairness_groups": [
+      {
+        "fairness_group": "data",
+        "p95_wait_seconds": 0.004,
+        "verified_tasks": 1
+      },
+      {
+        "fairness_group": "platform",
+        "p95_wait_seconds": 0.014,
+        "verified_tasks": 3
+      }
+    ],
+    "from": "2026-12-27T05:06:38Z",
+    "p95_wait_seconds": 0.014,
+    "pass_rate": 0.8,
+    "rework_rate": 0.25,
+    "stale_context_incidents": 0,
+    "to": "2026-12-27T09:06:38Z",
+    "tokens": {
+      "cache_read": 85200,
+      "cache_write": 2400,
+      "output": 6500,
+      "uncached_input": 5100
+    },
+    "tokens_per_verified_task": 24800,
+    "total_cost_usd": 0.14736,
+    "verified_tasks": 4
+  },
+  "metrics_by_pool": {
+    "by_assurance": [
+      {
+        "assurance": "evidence",
+        "cost_per_verified_task_usd": 0.024,
+        "verified_tasks": 1
+      }
+    ],
+    "conflict_incidents": 0,
+    "cost_per_verified_task_usd": 0.024,
+    "fairness_groups": [
+      {
+        "fairness_group": "data",
+        "p95_wait_seconds": 0.004,
+        "verified_tasks": 1
+      }
+    ],
+    "from": "2026-12-27T05:06:38Z",
+    "p95_wait_seconds": 0.004,
+    "pass_rate": 1,
+    "rework_rate": 0,
+    "stale_context_incidents": 0,
+    "to": "2026-12-27T09:06:38Z",
+    "tokens": {
+      "cache_read": 5000,
+      "cache_write": 0,
+      "output": 1200,
+      "uncached_input": 1500
+    },
+    "tokens_per_verified_task": 7700,
+    "total_cost_usd": 0.024,
+    "verified_tasks": 1
+  },
+  "timeline": [
+    {
+      "step": "session",
+      "detail": "backend-agent-1 starts with hot foo@v1 and stale docs@v1 in manifest",
+      "status": "active"
+    },
+    {
+      "step": "a:next-1",
+      "detail": "hot context task wins over higher-priority cold task",
+      "task": "Write foo tests",
+      "status": "leased"
+    },
+    {
+      "step": "a:complete-1",
+      "detail": "evidence tests passed; usage recorded; foo.go manifest entries invalidated",
+      "task": "Write foo tests",
+      "status": "done"
+    },
+    {
+      "step": "a:next-2",
+      "detail": "must_refresh docs@v1 -\u003e v2 beats fallback candidates",
+      "task": "Refresh architecture doc",
+      "status": "leased"
+    },
+    {
+      "step": "a:complete-2",
+      "detail": "external verification mode -\u003e lease submitted, task verification_pending",
+      "task": "Refresh architecture doc",
+      "status": "verification_pending"
+    },
+    {
+      "step": "verify",
+      "detail": "admin passes external verification -\u003e task done",
+      "task": "Refresh architecture doc",
+      "status": "done"
+    },
+    {
+      "step": "a:next-3",
+      "detail": "no affinity left -\u003e locality gate fallback picks priority",
+      "task": "Fix flaky handler test",
+      "status": "leased"
+    },
+    {
+      "step": "a:fail-1",
+      "detail": "mechanical failure -\u003e retry same session, failures=1",
+      "task": "Fix flaky handler test",
+      "status": "ready"
+    },
+    {
+      "step": "a:complete-4",
+      "detail": "retry succeeded on attempt 2 (rework)",
+      "task": "Fix flaky handler test",
+      "status": "done"
+    },
+    {
+      "step": "a:next-5",
+      "detail": "next fallback candidate by priority",
+      "task": "Integrate legacy importer",
+      "status": "leased"
+    },
+    {
+      "step": "a:fail-5",
+      "detail": "max_failures=1 reached -\u003e task failed (MAX_FAILURES_REACHED)",
+      "task": "Integrate legacy importer",
+      "status": "failed"
+    },
+    {
+      "step": "b:next-1",
+      "detail": "only dependency-free ready task is leased",
+      "task": "Migrate orders table",
+      "status": "leased"
+    },
+    {
+      "step": "b:complete-1",
+      "detail": "completion unblocks dependent task Verify orders migration",
+      "task": "Migrate orders table",
+      "status": "done"
+    },
+    {
+      "step": "cancel",
+      "detail": "Backfill task cancelled by admin",
+      "task": "Backfill legacy rows",
+      "status": "cancelled"
+    }
+  ]
+}

@@ -1,0 +1,535 @@
+{
+  "run_id": "20261226182951-jxix",
+  "generated_at": "2026-12-26T18:32:36.714Z",
+  "seed": 3,
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "workers": 2,
+  "work_root": "/var/folders/1d/574r2nyj1zl682hh22s81y440000gn/T/cb-real-pilot-nJG5JN",
+  "workload": [
+    {
+      "id": "m0_a",
+      "title": "m0: implement greet",
+      "priority": 90,
+      "dependencies": []
+    },
+    {
+      "id": "m0_b",
+      "title": "m0: implement farewell",
+      "priority": 60,
+      "dependencies": [
+        "m0_a"
+      ]
+    },
+    {
+      "id": "m1_a",
+      "title": "m1: implement greet",
+      "priority": 95,
+      "dependencies": []
+    },
+    {
+      "id": "m1_b",
+      "title": "m1: implement farewell",
+      "priority": 65,
+      "dependencies": [
+        "m1_a"
+      ]
+    },
+    {
+      "id": "m2_a",
+      "title": "m2: implement greet",
+      "priority": 85,
+      "dependencies": []
+    },
+    {
+      "id": "m2_b",
+      "title": "m2: implement farewell",
+      "priority": 55,
+      "dependencies": [
+        "m2_a"
+      ]
+    },
+    {
+      "id": "m3_a",
+      "title": "m3: implement greet",
+      "priority": 80,
+      "dependencies": []
+    },
+    {
+      "id": "m3_b",
+      "title": "m3: implement farewell",
+      "priority": 70,
+      "dependencies": [
+        "m3_a"
+      ]
+    }
+  ],
+  "baseline": {
+    "tasks_total": 8,
+    "verified_tasks": 8,
+    "pass_rate": 1,
+    "attempts": 8,
+    "total_cost_usd": 1.753084,
+    "cvt_usd": 0.219136,
+    "tokens": {
+      "input_tokens": 55028,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 483840,
+      "output_tokens": 4220
+    },
+    "total_turns": 37,
+    "total_claude_duration_ms": 80609
+  },
+  "broker": {
+    "tasks_total": 8,
+    "verified_tasks": 8,
+    "pass_rate": 1,
+    "attempts": 8,
+    "total_cost_usd": 1.556796,
+    "cvt_usd": 0.1946,
+    "tokens": {
+      "input_tokens": 39885,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 499968,
+      "output_tokens": 4261
+    },
+    "total_turns": 34,
+    "total_claude_duration_ms": 73044
+  },
+  "cvt_relative_change": 0.1119669976635514,
+  "records": [
+    {
+      "arm": "baseline",
+      "task_id": "m1_a",
+      "worker": 0,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1039,
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.11162599999999998,
+        "input_tokens": 14891,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 46592,
+        "output_tokens": 555,
+        "num_turns": 5,
+        "duration_ms": 9690
+      }
+    },
+    {
+      "arm": "baseline",
+      "task_id": "m0_a",
+      "worker": 1,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1039,
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.11333499999999998,
+        "input_tokens": 15374,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 46080,
+        "output_tokens": 537,
+        "num_turns": 5,
+        "duration_ms": 14273
+      }
+    },
+    {
+      "arm": "baseline",
+      "task_id": "m2_a",
+      "worker": 0,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1039,
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.23196799999999995,
+        "input_tokens": 16850,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 48384,
+        "output_tokens": 476,
+        "num_turns": 4,
+        "duration_ms": 7913
+      }
+    },
+    {
+      "arm": "baseline",
+      "task_id": "m3_a",
+      "worker": 1,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1039,
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.16576999999999997,
+        "input_tokens": 1487,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 64000,
+        "output_tokens": 520,
+        "num_turns": 5,
+        "duration_ms": 10277
+      }
+    },
+    {
+      "arm": "baseline",
+      "task_id": "m3_b",
+      "worker": 0,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1068,
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.28631699999999993,
+        "input_tokens": 1627,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 67328,
+        "output_tokens": 502,
+        "num_turns": 4,
+        "duration_ms": 8735
+      }
+    },
+    {
+      "arm": "baseline",
+      "task_id": "m1_b",
+      "worker": 1,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1068,
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.22150799999999998,
+        "input_tokens": 1518,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 68096,
+        "output_tokens": 564,
+        "num_turns": 5,
+        "duration_ms": 10076
+      }
+    },
+    {
+      "arm": "baseline",
+      "task_id": "m0_b",
+      "worker": 0,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1068,
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.34232599999999996,
+        "input_tokens": 1575,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 71168,
+        "output_tokens": 502,
+        "num_turns": 4,
+        "duration_ms": 9163
+      }
+    },
+    {
+      "arm": "baseline",
+      "task_id": "m2_b",
+      "worker": 1,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1068,
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.280234,
+        "input_tokens": 1706,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 72192,
+        "output_tokens": 564,
+        "num_turns": 5,
+        "duration_ms": 10482
+      }
+    },
+    {
+      "arm": "broker",
+      "task_id": "m1_a",
+      "worker": 0,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1069,
+      "context": {
+        "already_available": [],
+        "must_read": [
+          "src/m1.js@v1",
+          "src/common.js@v1"
+        ],
+        "must_refresh": []
+      },
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.11254299999999999,
+        "input_tokens": 15175,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 46336,
+        "output_tokens": 540,
+        "num_turns": 5,
+        "duration_ms": 8705
+      }
+    },
+    {
+      "arm": "broker",
+      "task_id": "m0_a",
+      "worker": 1,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1069,
+      "context": {
+        "already_available": [],
+        "must_read": [
+          "src/m0.js@v1",
+          "src/common.js@v1"
+        ],
+        "must_refresh": []
+      },
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.11457999999999999,
+        "input_tokens": 15458,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 46080,
+        "output_tokens": 570,
+        "num_turns": 5,
+        "duration_ms": 9664
+      }
+    },
+    {
+      "arm": "broker",
+      "task_id": "m1_b",
+      "worker": 0,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1128,
+      "context": {
+        "already_available": [
+          "src/m1.js@v2",
+          "src/common.js@v1"
+        ],
+        "must_read": [],
+        "must_refresh": []
+      },
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.16641799999999995,
+        "input_tokens": 1580,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 64000,
+        "output_tokens": 559,
+        "num_turns": 4,
+        "duration_ms": 9149
+      }
+    },
+    {
+      "arm": "broker",
+      "task_id": "m2_a",
+      "worker": 1,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1111,
+      "context": {
+        "already_available": [
+          "src/common.js@v1"
+        ],
+        "must_read": [
+          "src/m2.js@v1"
+        ],
+        "must_refresh": []
+      },
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.16573,
+        "input_tokens": 1435,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 64000,
+        "output_tokens": 479,
+        "num_turns": 4,
+        "duration_ms": 9573
+      }
+    },
+    {
+      "arm": "broker",
+      "task_id": "m3_a",
+      "worker": 0,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1111,
+      "context": {
+        "already_available": [
+          "src/common.js@v1"
+        ],
+        "must_read": [
+          "src/m3.js@v1"
+        ],
+        "must_refresh": []
+      },
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.21905799999999997,
+        "input_tokens": 1469,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 67840,
+        "output_tokens": 455,
+        "num_turns": 4,
+        "duration_ms": 8975
+      }
+    },
+    {
+      "arm": "broker",
+      "task_id": "m0_b",
+      "worker": 1,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1128,
+      "context": {
+        "already_available": [
+          "src/m0.js@v2",
+          "src/common.js@v1"
+        ],
+        "must_read": [],
+        "must_refresh": []
+      },
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.22253299999999998,
+        "input_tokens": 1466,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 68096,
+        "output_tokens": 617,
+        "num_turns": 4,
+        "duration_ms": 8431
+      }
+    },
+    {
+      "arm": "broker",
+      "task_id": "m3_b",
+      "worker": 0,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1128,
+      "context": {
+        "already_available": [
+          "src/m3.js@v2",
+          "src/common.js@v1"
+        ],
+        "must_read": [],
+        "must_refresh": []
+      },
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.274895,
+        "input_tokens": 1575,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 71424,
+        "output_tokens": 490,
+        "num_turns": 4,
+        "duration_ms": 8312
+      }
+    },
+    {
+      "arm": "broker",
+      "task_id": "m2_b",
+      "worker": 1,
+      "attempt": 1,
+      "ok": true,
+      "scope_ok": true,
+      "scope_detail": "scope ok",
+      "verify_ok": true,
+      "verify_detail": "verified",
+      "prompt_chars": 1128,
+      "context": {
+        "already_available": [
+          "src/m2.js@v2",
+          "src/common.js@v1"
+        ],
+        "must_read": [],
+        "must_refresh": []
+      },
+      "claude": {
+        "ok": true,
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "cost_usd": 0.28103900000000004,
+        "input_tokens": 1727,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 72192,
+        "output_tokens": 551,
+        "num_turns": 4,
+        "duration_ms": 10235
+      }
+    }
+  ]
+}

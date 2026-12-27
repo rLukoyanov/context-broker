@@ -1,0 +1,342 @@
+# Context Broker — Go implementation (MVP)
+
+Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`.
+
+Go-сервис самодостаточен: для работы нужны только бинарник и PostgreSQL. Node.js/TypeScript в рантайме не используются.
+
+---
+
+## 1. Быстрый старт
+
+```bash
+# 1. PostgreSQL (корневой docker compose, порт 54329)
+docker compose up -d db
+
+# 2. Всё из каталога go/
+cd go
+make migrate                 # применить встроенные миграции (или CB_AUTO_MIGRATE=true по умолчанию)
+make run                     # http://127.0.0.1:8787, MCP: http://127.0.0.1:8787/v1/mcp
+make mcp                     # отдельный MCP-сервер: http://127.0.0.1:8788/v1/mcp (и /mcp)
+
+# Проверки
+make test                    # go test -race -count=1 ./...
+make vet
+make smoke                   # in-process сервер + реальный MCP-клиент, полный цикл
+make results                 # тесты, покрытие, report.json и графики в ../results
+```
+
+Запуск без Makefile:
+
+```bash
+cd go
+DATABASE_URL=postgres://context_broker:context_broker@localhost:54329/context_broker \
+CB_ADMIN_TOKEN=cb_adm_dev_token_change_me \
+go run ./cmd/context-broker
+```
+
+Переменные окружения (те же имена и дефолты, что в TS-версии):
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `NODE_ENV` | `development` | В `production` требует непустой и не dev `CB_ADMIN_TOKEN` |
+| `HOST` / `PORT` | `127.0.0.1` / `8787` | Адрес комбинированного REST+MCP сервера |
+| `MCP_HOST` / `MCP_PORT` | `HOST` / `8788` | Адрес отдельного MCP-сервера (`cmd/cb-mcp`, транспорт `http`) |
+| `MCP_TRANSPORT` | `http` | Транспорт `cmd/cb-mcp` по умолчанию: `http` или `stdio` (переопределяется флагом `-transport`) |
+| `CB_SESSION_TOKEN` / `CB_MCP_TOKEN` | — | Session-токен для stdio-транспорта `cmd/cb-mcp` (альтернатива флагу `-token`) |
+| `DATABASE_URL` | `postgres://context_broker:context_broker@localhost:54329/context_broker` | PostgreSQL |
+| `CB_ADMIN_TOKEN` | `cb_adm_dev_token_change_me` (в dev) | Bearer-токен control plane |
+| `CB_WORKSPACE_ID` | `ws_default` | Рабочее пространство MVP (одно на инстанс) |
+| `CB_AUTO_MIGRATE` | `true` | Применять миграции при старте, если не `false` |
+| `LEASE_SWEEP_INTERVAL_MS` | `5000` | Период фонового sweeper истёкших lease |
+| `CB_EXPECTED_TURNS` | `6` | Оценка числа будущих ходов для carry-cost |
+| `CB_EXPECTED_OUTPUT_TOKENS` | `2500` | Базовая оценка output-токенов для scoring |
+| `CB_REFRESH_TOKEN_CAP` | `400` | Максимум токенов на refresh устаревшего артефакта |
+| `CB_PRICE_INPUT_PER_MTOK` | `3.0` | $/1M uncached input |
+| `CB_PRICE_OUTPUT_PER_MTOK` | `15.0` | $/1M output |
+| `CB_PRICE_CACHE_READ_PER_MTOK` | `0.3` | $/1M cache read |
+| `CB_PRICE_CACHE_WRITE_PER_MTOK` | `3.75` | $/1M cache write |
+| `CB_ALLOWED_HOSTS`, `CB_ALLOWED_ORIGINS` | — | Загружаются в конфиг; в MVP не применяются (см. отличия) |
+
+Сессии создаются через `POST /v1/sessions` и получают одноразовый токен `cb_sess_...`; в БД хранится только его SHA-256. Runtime-эндпоинты и MCP принимают session-токен (и, где разрешено спекой, admin-токен); control plane — только admin.
+
+---
+
+## 2. Как это работает и почему именно так
+
+### 2.1. Компоненты
+
+```text
+cmd/context-broker     точка входа: конфиг, пул БД, миграции, HTTP-сервер, lease sweeper, graceful shutdown
+cmd/cb-migrate         только применение миграций
+cmd/cb-smoke           in-process сервер + реальный MCP-клиент (дымовой прогон)
+cmd/cb-mcp             отдельный MCP-сервер: Streamable HTTP (:8788) или stdio для локальных MCP-клиентов
+cmd/cb-report          демо-сценарий → results/report.json + SVG/PNG графики
+migrations/            SQL схемы (//go:embed), раннер в internal/db
+internal/domain        чистые правила: типы/JSON-view, path-locks, context delta, scoring v0, compact-рендер
+internal/service       прикладной слой и транзакции: пулы, задачи, артефакты, сессии/манифест,
+                       планировщик, lease/верификация, решения, usage, метрики, идемпотентность
+internal/httpapi       REST /v1, auth, строгая валидация JSON, ошибки, MCP Streamable HTTP /v1/mcp
+internal/notify        in-process notifier для long-poll next_task
+internal/config        env-конфиг
+internal/db            pgxpool, WithTx, embed-миграции с таблицей schema_migrations
+```
+
+Зависимости: `github.com/jackc/pgx/v5` (pgxpool, без ORM), официальный MCP SDK `github.com/modelcontextprotocol/go-sdk` v1.9.1, стандартная библиотека. HTTP-роутер — `net/http` ServeMux с method+path patterns (Go 1.22+).
+
+Почему так:
+- **Чистое ядро (`domain`) без БД и HTTP.** Scoring, context delta и path-lock — это бизнес-правила, которые должны быть одинаково понятны и легко тестируемы. `now` передаётся параметром, поэтому unit-тесты детерминированы. Сервисный слой отвечает за транзакции и состояние, HTTP — только за транспорт/валидацию/коды ошибок.
+- **Сервис, а не «толстые хендлеры».** REST и MCP вызывают одни и те же методы `service.Service`, поэтому инварианты lease/fencing/idempotency не дублируются.
+- **Один глобальный advisory lock планировщика (`pg_advisory_xact_lock(742001)`).** В MVP это самый простой способ сделать «выбор кандидата → проверку лимитов/локов → обновление задачи → создание lease → запись resource_locks → decision log» атомарным. Это сознательный компромисс: при росте нагрузки его можно заменить на партиционирование по пулу/задаче или SKIP LOCKED-очередь, не меняя контракт.
+- **`notify.Notifier` вместо polling БД.** `next_task` с `wait_seconds > 0` ждёт на канале до 250 мс за итерацию; создание/освобождение задач и lease будят ожидающих. Между пробуждениями транзакция не держится, поэтому long-poll не блокирует соединения и корректно завершается по `r.Context()`.
+
+### 2.2. Жизненный цикл задачи и lease
+
+```text
+blocked ──(все зависимости done)──▶ ready ──next_task──▶ leased
+                                          ▲                 │
+                                          │            complete (evidence, checks passed) ──▶ done
+                                          │            complete (external/manual) ──▶ verification_pending ──verify passed──▶ done
+                                          │                 │                                      └─verify failed──▶ ready | failed
+                                          ├─ fail (failures < max) / release (releases <= max) / expire
+                                          └─ fail (max_failures) / release (max_releases) ──▶ failed
+любой нетерминальный ──cancel──▶ cancelled
+```
+
+Статусы lease: `active | submitted | completed | failed | released | expired | revoked`.
+
+Ключевые инварианты и причины:
+- **Один открытый lease на задачу** (`active`/`submitted`) — гарантируется partial unique index в БД. `attempts_started` и `fencing_seq` растут при выдаче; `fencing_token` монотонен и не переиспользуется. Любая мутация lease проверяет владельца (для session-токена) и точное совпадение `fencing_token`, иначе `409 FENCING_TOKEN_MISMATCH`; неактивный lease даёт `LEASE_EXPIRED`/`LEASE_REVOKED`/`LEASE_NOT_ACTIVE`.
+- **TTL и `max_expires_at`.** Heartbeat (`renew_lease`) продлевает `expires_at` до `min(now + extend, max_expires_at)` и никогда не укорачивает. `expires_at <= now` приводит к `409 LEASE_EXPIRED`; ленивое истечение и фоновый sweeper переводят lease в `expired`, увеличивают `failures`, освобождают path-локи, инвалидируют манифест и возвращают задачу в `ready` (или `failed` при исчерпании `max_failures`). Sweeper берёт пачки по 50 через `FOR UPDATE SKIP LOCKED`, поэтому допускает несколько инстансов.
+- **Завершение (`complete`).**
+  - `verification.mode=evidence`: каждый тип из `required_evidence` должен иметь check со статусом `passed`; иначе `422 VERIFICATION_NOT_SATISFIED` с `missing_evidence`/`failed_checks`, а lease остаётся `active`. Это защищает от «закрытия задачи без доказательств» и не тратит попытку.
+  - `external`/`manual`: lease → `submitted`, задача → `verification_pending`, создаётся pending-запись `verifications`; path-локи освобождаются сразу, submitted lease не занимает `per_session_max_leases`. Финализирует только admin через `POST /v1/tasks/{id}/verifications`: `passed` → lease `completed`, задача `done`, разблокировка зависимых; `failed` → lease `failed`, `failures += 1`, задача `ready` или `failed` (`VERIFICATION_FAILED`).
+  - После закрытия lease инвалидируются записи манифеста для `write_scope` задачи и `artifacts_touched`: `state=unknown`, `cache_state=cold`, `cache_confidence=0`; `manifest_revision` увеличивается только если записи реально изменились. Причина: агент мог изменить файл, и старый кэш контекста больше нельзя считать горячим.
+- **Ошибка (`fail`).** `failures += 1`, `retry_scheduled = retry_requested && failures < max_failures`. Класс ошибки влияет на выбор ретрая: `mechanical` — предпочесть ту же сессию (`RETRY_SAME_SESSION`), `approach`/`context_lost` — выставить `avoid_session_id` и предпочесть другую сессию (`RETRY_OTHER_SESSION`), остальные — нейтрально. Планировщик сначала рассматривает кандидатов без `avoid`, и только если таких нет — avoided-кандидатов.
+- **Release.** Не увеличивает `failures`, но увеличивает `releases`; при `releases > max_releases_per_task` задача становится `failed` (`TOO_MANY_RELEASES`). Release — это «вернуть задачу, не провалив её» (например, кончился бюджет).
+- **Cancel.** Из любого нетерминального статуса отзывает `active` и `submitted` lease, освобождает локи и переводит задачу в `cancelled`. Терминальную задачу отменить нельзя (`409 TASK_NOT_CANCELLABLE`).
+- **Закрытие сессии.** При активных lease без `revoke_leases=true` — `409 SESSION_LEASE_ACTIVE`; с `revoke_leases=true` активные lease отзываются (`revoked`), задачи возвращаются в `ready`, `releases += 1` (или `failed` при превышении лимита). `submitted` lease не отзываются — они ждут верификации.
+- **Зависимости.** Задача `ready` только когда все `task_dependencies` в `done`; после завершения задачи зависимые `blocked` задачи становятся `ready`. Неизвестные зависимости и циклы (рекурсивный CTE) отклоняются `422 VALIDATION_ERROR`.
+- **Идемпотентность.** `Idempotency-Key` (header) или `request_id` (body); если оба заданы и различаются — `400 INVALID_REQUEST`. Lease-мутации хранят ответ 24 часа, `next_task` — 5 минут. Ключ + маршрут + scope сериализуются session-level advisory lock на отдельном соединении; повтор с тем же хэшем тела возвращает сохранённый ответ, другое тело → `409 IDEMPOTENCY_CONFLICT`. 5xx не сохраняются. Для `next_task` хэш включает `wait_seconds` и `pool_ids`, для lease-мутаций — тело без `request_id`.
+
+### 2.3. Планировщик `next_task` (`internal/service/scheduler.go`)
+
+1. **Проверка доступа и сессии.** Session-токен может запрашивать только свою сессию. Закрытая/неактивная сессия → `409 SESSION_CLOSED`. Запрошенные пулы должны быть в `session.pool_ids`, иначе `403`.
+2. **Eligibility пулов.** Пул включён и подходит агенту по `allowed_capabilities` (все capability пула есть у агента) и `allowed_models` (glob по `provider/model`, `*` — любой). Если ни одного пула нет: `no_task` с `POOL_DISABLED` (все выключены) или `NO_MATCHING_CAPABILITIES`, `waitable=false`.
+3. **Лимиты.** Если у сессии уже есть активные lease и все пригодные пулы достигли `per_session_max_leases` → `409 LEASE_LIMIT_REACHED` с `active_lease_ids` (это ошибка, а не пустой ответ). Если лимит `max_active_leases` пула/сессии исчерпан → `no_task` `POOL_QUOTA_REACHED`, `waitable=true`.
+4. **Бюджет.** При `hard_limit` и `spent_usd >= limit_usd` → `no_task` `SESSION_BUDGET_EXHAUSTED`, `waitable=false`. `spent_usd` — сумма `usage_records.cost_usd` по сессии.
+5. **Кандидаты.** Один SQL-запрос: топ-100 задач с `context_needs`, пересекающимися с `artifact_id` из манифеста, плюс топ-100 по `priority DESC, deadline_at ASC, created_at ASC`, `UNION` + `DISTINCT ON (id)`. Это позволяет не сканировать весь пул и одновременно не потерять приоритетные задачи.
+6. **Фильтры кандидата:** capability задачи ⊆ capability агента; пересечение `write_scope` с активными `resource_locks` (ключи равны или один — префикс другого с `/`); `must`-артефакт существует. При пустом результате причины: `PATH_LOCKS_BLOCKED`, `MISSING_REQUIRED_ARTIFACT`, `NO_MATCHING_CAPABILITIES`, иначе `NO_READY_TASKS`; `waitable=true`.
+7. **Context delta** (`domain.BuildContextDelta`): для каждого need (сортировка `must → should → may`) ищется артефакт по id/ref. Артефакт в манифесте с актуальной версией и `state=in_context` → `already_available` + `do_not_reload`; версия в манифесте устарела → `must_refresh` (для `must/should`, токены `min(size_tokens, refresh_token_cap)`) или `optional` (для `may`); иначе `must_read` / `should_read` / `optional`. Считаются `estimated_new_context_tokens`, `estimated_cost_usd`, `familiarity` и `pinned_artifacts` (id@current_version).
+8. **Locality gate.** Если в манифесте есть записи, но ни у одного кандидата нет `already_available` или `must_refresh`, context-scoring отключается: все кандидаты оцениваются по priority (+aging boost) с кодами `FALLBACK_PRIORITY` и `LOCALITY_GATE_FALLBACK`. Причина: без реальной возможности переиспользовать контекст «экономика контекста» не имеет смысла, а обычная очередь по приоритету предсказуемее и дешевле. Если манифест пуст или `requiredCount == 0`, тоже используется fallback.
+9. **Scoring v0** (`domain.ScoreTask`):
+   ```
+   p_success  = clamp(0.6 + 0.28*familiarity - 0.06*failures, 0.1, 0.95)
+   value_eff  = max(value,1) * (1 + clamp(agingBoost/100, 0, 1))
+   cost_add   = newTokens * inputPrice / 1e6
+   cost_carry = newTokens * expectedTurns * cacheReadPrice / 1e6
+   cost_compute = (expectedOutputTokens + round(newTokens*0.25)) * outputPrice / 1e6
+   cost_rework  = (1 - p_success) * (cost_compute + cost_add)
+   risk_penalty = 0.002 + 0.001*failures + (0.001 if profileDrift)
+   score = value_eff * p_success / max(cost_add + cost_carry + cost_switch + cost_compute + cost_rework + risk_penalty, 1e-9)
+   ```
+   `agingBoost = pool.sla.aging_boost_per_minute * минуты_с_создания`. Reason codes: `AFFINITY_HOT`, `AFFINITY_FRESH`, `LOW_DELTA` (≤4000 токенов), `SKILL_MATCH` (p_success ≥0.75), `TASK_CONTEXT_DRIFT`, `HIGH_VALUE`, `SLA_AT_RISK` (дедлайн ≤2ч), `SLA_AGING`, `FALLBACK_PRIORITY`, `LOCALITY_GATE_FALLBACK`.
+10. **Сортировка и выбор.** Кандидаты без `avoid_session_id` сортируются отдельно от avoided; выбирается лучший из non-avoided, при отсутствии — лучший из avoided. Внутри: `score DESC`, `priority DESC`, `deadline_at ASC (null last)`, `created_at ASC`, `id ASC`. В `decision.candidates` пишутся топ-3 с `task_id`, `rank`, `chosen`, `score`, `fallback`, `reason_codes`, `components`.
+11. **Выдача lease** одной транзакцией: обновление задачи (`leased`, `attempts_started+1`, `fencing_seq+1`, `revision+1`, `avoid_group=NULL`), вставка lease (`expires_at = now + lease_ttl_seconds`, `max_expires_at = now + lease_max_seconds`, `pinned_artifacts`, `wait_ms`), вставка `resource_locks` по `write_scope` (если `write_scope` не задан — выводится из `context_needs` с `operation in edit/create/delete` по ref/id артефакта), запись decision `result=leased`.
+12. **Long-poll.** Если задача не выдана и причина `waitable`, `next_task` ждёт до `wait_seconds` (default 25, max 25, 0 — сразу), периодически просыпаясь до 250 мс; после таймаута пишет decision `no_task` с `WAIT_TIMEOUT` + базовыми причинами. Ответ всегда `200` с `result: "no_task"`, `retry_after_ms: 5000`.
+13. **`peek_next`** выполняет ту же оценку под тем же advisory lock, но ничего не меняет и пишет decision `result=preview` с `chosen=false`.
+
+### 2.4. Контекст, артефакты и манифест
+
+- Артефакт имеет `ref`, `kind`, `current_version`, `size_tokens`, `acl`, `trust`, `metadata`. Версии хранятся в `artifact_versions` (content/content_uri/content_type/trust). Повторная регистрация той же версии с тем же содержимым/размером идемпотентна; с другим содержимым/метаданными → `409 ARTIFACT_VERSION_CONFLICT`; новая версия обновляет `current_version`, `size_tokens`, `trust`, опционально `acl`/`metadata`, `revision+1`.
+- Манифест сессии (`session_manifest_entries`) — карта «что уже в контексте агента»: `(artifact_id, version, state, position, tokens, cache_state, cache_confidence, last_turn, last_read_at)`.
+- `PUT /context-manifest` требует актуальный `base_revision` (иначе `409 MANIFEST_REVISION_CONFLICT`), заменяет записи, увеличивает `manifest_revision` на 1. Session-токен не может выставить source `gateway|hooks|sdk` (`403`). `self_report` домножает `cache_confidence` на 0.5 — self-report менее достоверен.
+- `POST /context-events`: `artifacts_seen` (upsert `in_context`, confidence 0.6 для admin / 0.4 для session), `artifact_evicted` (`seen/cold`), `compaction` (всё кроме `retained_artifact_ids` → `unknown/cold`), `reset` (всё `unknown/cold`, `used_tokens=0`), `usage` (запись в `usage_records`; admin-события получают source `hooks`, session — `context_events`). За батч `manifest_revision += 1`.
+- `MCP report_usage` принимает `usage`, `artifacts_read`, `compaction`, `context_reset`; источник — `tools` при `telemetry_mode=tools`, иначе `self_report`. Без хотя бы одного из этих полей — `422 VALIDATION_ERROR`.
+- `POST /sessions/{id}/context` (`get_context`): выборка артефакта по `artifact_id` или `ref` с проверкой ACL (пересечение `session.acl_subjects` и `artifact.acl`; иначе `404`, не раскрываем существование). Если версия не указана — берётся версия из самого свежего `active`/`submitted` lease этой сессии (pinned), иначе `current_version`. Режимы: `full`, `excerpt` (поиск `focus`, окно `max_tokens*4` символов), `diff` (унифицированный diff строк с контекстом 2, требуется `since_version`). Без сохранённого контента — `422 CONTENT_UNAVAILABLE`. `max_tokens` ≤ 32000, усечение отражается в `truncated`.
+
+### 2.5. Метрики
+
+`GET /v1/metrics/summary?from=&to=&pool_id=&verification_assurance=` (admin):
+- `verified_tasks` — задачи `done` с `completed_at` в `[from,to)` (и фильтром по пулу/assurance);
+- `total_cost_usd` — сумма `usage_records.cost_usd` по этим задачам; `cost_per_verified_task_usd = total / verified_tasks`;
+- `pass_rate = verified / (verified + failed)`, где failed — задачи `failed` с `failed_at` в окне;
+- `rework_rate` — доля verified-задач с `attempts_started > 1`;
+- `p95_wait_seconds` — p95 по `leases.wait_ms` этих задач;
+- `tokens` по категориям, `tokens_per_verified_task`;
+- `by_assurance[]`, `fairness_groups[]` (по `pools.fairness_group`, `unassigned` если null);
+- `stale_context_incidents: 0`, `conflict_incidents: 0` — MVP-заглушки для совместимости контракта.
+
+Стоимость usage считается по тарифной таблице: `(uncached*input + cache_read*cacheRead + cache_write*cacheWrite + output*outputPrice)/1e6`, округление до 6 знаков.
+
+### 2.6. REST API
+
+Все ошибки — в формате `{"error":{"code","message","retryable","details"?,"request_id"}}`; заголовок `X-Request-Id` генерируется или пробрасывается. Тела запросов валидируются строго (неизвестные поля → `422 VALIDATION_ERROR`, битый JSON → `400 INVALID_REQUEST`, тело >2MB → `413`).
+
+| Метод и путь | Доступ | Назначение |
+|---|---|---|
+| `GET /health` | без auth | `SELECT 1`, статус/версия |
+| `POST /v1/pools`, `GET /v1/pools`, `GET /v1/pools/{id}`, `PATCH /v1/pools/{id}` | admin | Пулы; PATCH требует `If-Match` (иначе `428 PRECONDITION_REQUIRED`), при несовпадении `412 REVISION_MISMATCH` |
+| `POST /v1/tasks`, `GET /v1/tasks`, `GET /v1/tasks/{id}`, `PATCH /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` | admin | Задачи; PATCH только для `blocked/ready` и с `If-Match`; фильтры списка `pool_id`, `status`, `capability`, `limit`, `cursor` |
+| `POST /v1/artifacts/versions`, `GET /v1/artifacts/{id}`, `GET /v1/artifacts/{id}/versions/{version}` | admin | Регистрация версий, метаданные (без content) |
+| `POST /v1/sessions`, `GET /v1/sessions/{id}`, `PATCH /v1/sessions/{id}`, `POST /v1/sessions/{id}/close` | admin (GET — владелец/admin) | Сессии; `frame` нельзя менять после первого lease (`409 FRAME_LOCKED`); `close` поддерживает `revoke_leases` |
+| `POST /v1/tasks/{id}/verifications` | admin | `passed`/`failed` для `verification_pending` |
+| `GET /v1/decisions/{id}`, `GET /v1/sessions/{id}/decisions` | владелец/admin | Decision log |
+| `GET /v1/metrics/summary` | admin | Сводка метрик |
+| `POST /v1/sessions/{id}/next-task`, `POST /v1/sessions/{id}/peek-next` | владелец/admin | Планировщик (long-poll до 25с) |
+| `GET/PUT /v1/sessions/{id}/context-manifest`, `POST /v1/sessions/{id}/context-events`, `POST /v1/sessions/{id}/context` | владелец/admin | Манифест, телеметрия, чтение контекста |
+| `GET /v1/leases/{id}`, `POST /v1/leases/{id}/{heartbeat,complete,fail,release}` | владелец/admin | Lease-операции; session-токен не может трогать чужой lease (`403`) |
+
+### 2.7. MCP (Streamable HTTP, `/v1/mcp`)
+
+MCP доступен двумя способами с одинаковым набором инструментов и одной и той же реализацией (`httpapi.MCPHandler` / `httpapi.NewMCPServerForToken`):
+
+- **встроенный эндпоинт** комбинированного сервера `cmd/context-broker`: `http://HOST:PORT/v1/mcp`;
+- **отдельный процесс `cmd/cb-mcp`**: Streamable HTTP на `MCP_HOST:MCP_PORT` (по умолчанию `127.0.0.1:8788`, пути `/v1/mcp` и `/mcp`, плюс `/health`) **или** stdio-транспорт (`-transport stdio`) для MCP-клиентов, которые запускают сервер как дочерний процесс.
+
+Оба HTTP-варианта принимают **только session-токен** (`401` без токена, `403` для admin). На каждый MCP-сервер (MCP-сессию) создаётся `mcp.Server`, связанный с аутентифицированной сессией; `Mcp-Session-Id` дополнительно привязывается к владельцу, поэтому чужой transport session нельзя переиспользовать с другим токеном. Инструменты (8):
+
+| Инструмент | Назначение | Особенности |
+|---|---|---|
+| `next_task` | Получить/арендовать задачу | `wait_seconds` 0..25, `pool_ids`, `request_id`; возвращает `structuredContent` и компактный `content.text` (задача, lease/fencing/expiry, goal, acceptance, already_available / must_read / must_refresh / should_read / optional, инструкция завершения) |
+| `peek_next` | Предпросмотр без lease | `max_candidates` 1..5; логирует `preview` |
+| `renew_lease` | Heartbeat | `lease_id`, `fencing_token`, `extend_seconds` |
+| `complete_task` | Завершение с evidence | `lease_id`, `fencing_token`, `summary`, `verification.checks`, `artifacts_touched`, `usage`; при нехватке evidence — tool error, lease активен |
+| `fail_task` | Сообщить о провале | `failure_class`: `mechanical`, `approach`, `blocked_external`, `user_cancelled`, `context_lost`, `other`; `retry_requested` |
+| `release_task` | Вернуть задачу без fail | `reason`: `budget`, `context_lost`, `user_cancel`, `other` |
+| `get_context` | Чтение контекста | `artifact_id`/`ref`, `mode`, `version`, `since_version`, `max_tokens`, `focus`; ACL и pinned-версия как в REST |
+| `report_usage` | Телеметрия | `usage`, `artifacts_read`, `compaction`, `context_reset`, `lease_id` |
+
+Ошибки приложения в MCP возвращаются как результат инструмента с `isError: true`, `content.text = "<CODE>: <message>"` и `structuredContent = {"error":{...}}`, чтобы агент мог исправить аргументы, а не получал протокольный сбой. `next_task` в `content.text` не дублирует весь JSON — полный ответ лежит в `structuredContent`.
+
+### 2.8. Отдельный MCP-сервер (`cmd/cb-mcp`)
+
+Запуск по HTTP (по умолчанию):
+
+```bash
+cd go
+make mcp
+# или: MCP_PORT=8788 CB_ADMIN_TOKEN=... go run ./cmd/cb-mcp
+curl http://127.0.0.1:8788/health
+```
+
+- `GET /health` — проверка соединения с PostgreSQL (`context-broker-mcp`).
+- `POST /v1/mcp` и `POST /mcp` — Streamable HTTP MCP; авторизация `Authorization: Bearer cb_sess_...`, admin-токен отклоняется (`403`). Каждый MCP-транспорт привязан к сессии, `Mcp-Session-Id` нельзя переиспользовать с другим токеном.
+- Сервер не отдаёт REST control plane — только MCP. База, конфиг и миграции (`CB_AUTO_MIGRATE`) общие с `cmd/context-broker`.
+
+Пример конфигурации HTTP-клиента (MCP-клиент с поддержкой Streamable HTTP):
+
+```json
+{
+  "mcpServers": {
+    "context-broker": {
+      "type": "http",
+      "url": "http://127.0.0.1:8788/v1/mcp",
+      "headers": { "Authorization": "Bearer cb_sess_ВАШ_ТОКЕН" }
+    }
+  }
+}
+```
+
+Запуск через stdio (для Claude Desktop, VS Code, Cursor и других клиентов, спавнящих процесс):
+
+```bash
+cd go
+CB_SESSION_TOKEN=cb_sess_ВАШ_ТОКЕН go run ./cmd/cb-mcp -transport stdio
+# либо: make mcp-stdio CB_SESSION_TOKEN=cb_sess_...
+```
+
+В stdio-режиме токен берётся из `-token`, `CB_SESSION_TOKEN` или `CB_MCP_TOKEN` и проверяется один раз на старте; все вызовы инструментов выполняются в рамках этой сессии. `stdout` отдаётся только под JSON-RPC, все логи идут в `stderr`. Если токен не задан/невалиден или передан admin-токен — процесс завершается с ошибкой до начала MCP-сессии. Пример конфигурации:
+
+```json
+{
+  "mcpServers": {
+    "context-broker": {
+      "command": "/absolute/path/to/go/cb-mcp",
+      "args": ["-transport", "stdio"],
+      "env": {
+        "DATABASE_URL": "postgres://context_broker:context_broker@localhost:54329/context_broker",
+        "CB_SESSION_TOKEN": "cb_sess_ВАШ_ТОКЕН"
+      }
+    }
+  }
+}
+```
+
+(Бинарник собирается `cd go && go build -o cb-mcp ./cmd/cb-mcp`; можно также указать `command: "go"`, `args: ["run", "./cmd/cb-mcp", "-transport", "stdio"]` и `cwd`.)
+
+---
+
+## 3. Тесты и результаты
+
+```bash
+cd go
+make test          # go test -race -count=1 ./...
+make results       # + coverage.html, test-results.txt, results/report.json, графики
+```
+
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 32 теста:
+
+- `internal/domain/scoring_test.go` (6): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback.
+- `internal/httpapi/scheduler_test.go` (6): hot vs cold + lease limit; locality gate fallback; long-poll с пробуждением; `WAIT_TIMEOUT`; сериализация write scope и освобождение после release; `must_refresh` и инвалидация манифеста после complete.
+- `internal/httpapi/leases_test.go` (6): идемпотентный replay `next_task`/`complete_task`; evidence и `LEASE_NOT_ACTIVE`; heartbeat cap; sweeper + `LEASE_EXPIRED` + новый fencing token; mechanical/approach retry и `max_failures`; release и `TOO_MANY_RELEASES`; external verification (submitted → passed/failed, requeue, `VERIFICATION_NOT_PENDING`).
+- `internal/httpapi/context_test.go` (1): pinned-версия, явная версия, diff, excerpt, обязательный `since_version`.
+- `internal/httpapi/security_test.go` (5): изоляция session-токенов, ACL, admin-эндпоинты; source/revision ограничения манифеста, events; close с active lease и revoke; hard budget; зависимости, unblock и циклы.
+- `internal/httpapi/mcp_test.go` (2): реальный MCP-клиент SDK через Streamable HTTP — `tools/list`, `peek_next`, `next_task` + replay, `get_context`, ACL-отказ, `complete_task` без/с evidence + replay, `report_usage`, манифест; отказ без токена и с admin-токеном.
+- `internal/httpapi/standalone_mcp_test.go` (1): отдельный `MCPHandler` на `/v1/mcp` и `/mcp` (401 без токена, 403 для admin, 8 инструментов, `peek_next`), а также MCP-сервер, созданный по session-токену для stdio (проверяется через in-memory transport: `tools/list` и `next_task`); отказ для admin/невалидного токена.
+- `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
+
+Артефакты прогона лежат в `../results`:
+
+- `test-results.txt` — полный вывод `go test -race -count=1 -v ./...`;
+- `coverage-summary.txt`, `coverage.out`, `coverage.html` — покрытие;
+- `test-summary.md` — сводка по тестам, покрытию и сценарию;
+- `report.json`, `index.html` — данные и галерея демо-сценария (2 пула, 8 задач, 2 агента, 7 решений, метрики);
+- `charts/*.svg` и `*.png`:
+  - `tasks_by_status` — распределение задач пула по статусам;
+  - `pool_tasks` — какие задачи были в каждом пуле: приоритет, ценность, попытки, ошибки, режим верификации;
+  - `decision_candidates` — кандидаты и оценки в decision log (почему выбрана задача, где сработал locality gate);
+  - `score_breakdown` — компоненты scoring v0 для первого решения (hot vs холодные альтернативы);
+  - `metrics_dashboard` — сводные метрики и токены.
+
+---
+
+## 4. Отличия от TypeScript-реализации и ограничения
+
+- **Конфиг только из env.** `dotenv` не подключён: `.env` не читается автоматически (переменные можно экспортировать вручную или через Makefile). Имена и дефолты совпадают.
+- **`CB_ALLOWED_HOSTS` / `CB_ALLOWED_ORIGINS`** парсятся в конфиг, но DNS-rebinding/CORS-проверки Express-обвязки в Go MVP не реализованы (эндпоинты рассчитаны на локальный/внутренний контур).
+- **MCP SDK stateful.** Используется `mcp.NewStreamableHTTPHandler` официального Go SDK; сервер создаётся на MCP-сессию и привязан к session-токену. В отличие от TS, где также проверяется `authInfo`, здесь дополнительно ведётся карта владельцев `Mcp-Session-Id` (растёт на число MCP-сессий; в MVP без TTL-очистки). В `cmd/cb-mcp` добавлен stdio-транспорт (в TS-версии его не было; спека допускает его для локальной разработки).
+- **Унифицированный diff** для `get_context(mode=diff)` написан без внешней зависимости: построчный LCS с 2 строками контекста. Он читаем для агента, но не обязан байт-в-байт совпадать с `diff.createPatch` из npm-пакета `diff`.
+- **Строгая валидация REST** реализована вручную (неизвестные поля, диапазоны, enum’ы, обязательные поля) и покрывает контракт; сообщения `issues[].code` могут отличаться от Zod-кодов.
+- **Глобальный advisory lock планировщика** (`742001`) — как в TS; это узкое место для very high throughput, но гарантирует атомарность выдачи в MVP.
+- **`POST /v1/pools/{id}` PATCH с `budget`:** объект `budget` заменяется целиком (как в TS), `monthly_limit_usd` без поля сбрасывается в `null`.
+- **Миграции:** Go-раннер записывает имена файлов (`0001_init.sql`), но распознаёт zero-padding алиасы (`001_init.sql`) в `schema_migrations`, поэтому одна БД может использоваться и TS-, и Go-сервером без повторного применения схемы.
+- **Метрики:** `stale_context_incidents` и `conflict_incidents` всегда `0` — заглушки контракта, как и в TS.
+- **Не входит в MVP** (согласно промпту): UI/дашборд, batch-планировщик, ML/bandit, handoff/retire, prefetch, коннекторы (Jira/Linear/GitHub/Sentry), OAuth/SSO, перенос `eval/` и `pilot/` на Go.
+
+---
+
+## 5. Структура каталога `go/`
+
+```text
+go/
+├── go.mod / go.sum
+├── Makefile
+├── README.md
+├── migrations/                 # 0001_init.sql + embed.go
+├── scripts/render-charts.sh    # SVG → PNG через headless Chrome (если установлен)
+├── scripts/make-summary.py     # генерация results/test-summary.md
+├── cmd/
+│   ├── context-broker/         # основной сервер (REST + MCP /v1/mcp)
+│   ├── cb-mcp/                 # отдельный MCP-сервер: Streamable HTTP или stdio
+│   ├── cb-migrate/             # применение миграций
+│   ├── cb-smoke/               # дымовой REST + MCP прогон
+│   └── cb-report/              # демо-сценарий и графики
+└── internal/
+    ├── apperr/                 # коды и HTTP-статусы ошибок, JSON-конверт
+    ├── config/                 # env-конфиг
+    ├── db/                     # пул, транзакции, миграции
+    ├── domain/                 # типы, локи, scoring, context delta, рендер
+    ├── notify/                 # long-poll пробуждения
+    ├── httpapi/                # REST-роуты, валидация, MCP
+    └── service/                # вся прикладная логика и транзакции
+```
