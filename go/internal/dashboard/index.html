@@ -81,6 +81,39 @@
   .empty{color:var(--muted);font-size:12.5px;padding:8px 0}
   .pill{display:inline-block;padding:2px 7px;border-radius:2px;font-size:10.5px;font-weight:600;color:#fff;line-height:1.5}
   .pool-table td{vertical-align:middle}
+  .ghost-btn{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:2px;padding:7px 12px;font-weight:600;cursor:pointer;font-size:12.5px}
+  .ghost-btn:hover{border-color:var(--ink)}
+  .ghost-btn:focus-visible,.primary-btn:focus-visible,.row-btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+  .primary-btn{border:0;background:var(--blue);color:#fff;border-radius:2px;padding:9px 15px;font-weight:600;cursor:pointer;font-size:12.5px}
+  .primary-btn:hover{background:var(--blue-deep)}
+  .adapter-form{margin-top:16px;background:var(--paper);border:1px solid var(--line);border-left:3px solid var(--blue);border-radius:2px;padding:18px 20px}
+  .adapter-form-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:14px}
+  .adapter-form-head h3{margin:0;font-family:var(--display);font-size:19px;font-weight:700}
+  .link-btn{border:0;background:none;color:var(--blue);font-weight:600;cursor:pointer;padding:0;font-size:12px}
+  .link-btn:hover{text-decoration:underline}
+  .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px}
+  .form-grid label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted)}
+  .form-grid input,.form-grid select,.form-grid textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:2px;background:#fff;color:var(--ink);font:inherit;outline:none}
+  .form-grid input:focus,.form-grid select:focus,.form-grid textarea:focus{outline:2px solid var(--blue);outline-offset:1px;border-color:var(--blue)}
+  .form-grid textarea{resize:vertical;min-height:36px;font-family:ui-monospace,Menlo,monospace;font-size:11.5px}
+  .form-grid .wide{grid-column:1/-1}
+  .form-grid label.check{flex-direction:row;align-items:center;gap:8px;color:var(--ink)}
+  .form-grid label.check input{width:auto}
+  .form-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:16px}
+  .adapters-table td{padding:10px 10px 10px 0;vertical-align:top}
+  .adapter-name{font-weight:600;color:var(--ink)}
+  .adapter-meta{font-size:11px;color:var(--muted);margin-top:2px;word-break:break-all}
+  .adapter-error{color:var(--red);font-size:11px;margin-top:3px;word-break:break-word}
+  .actions{display:flex;flex-wrap:wrap;gap:5px}
+  .row-btn{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:2px;padding:3px 7px;font-size:11px;cursor:pointer;white-space:nowrap}
+  .row-btn:hover{border-color:var(--ink)}
+  .row-btn.danger{color:var(--red);border-color:#e3bdb8}
+  .row-btn.off{color:var(--muted)}
+  .state-pill{display:inline-block;padding:2px 7px;border-radius:2px;font-size:10.5px;font-weight:600;line-height:1.5}
+  .state-pill.on{background:#dcefe9;color:#0a5f52}
+  .state-pill.off{background:#e6ebf2;color:var(--muted)}
+  .state-pill.err{background:#f6dedb;color:var(--red)}
+  .static-note{font-size:11px;color:var(--muted)}
   @media(max-width:960px){
     .shell{grid-template-columns:1fr}
     .rail{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:20px}
@@ -120,7 +153,7 @@
       <button id="load" class="refresh"><span>Обновить</span><span aria-hidden="true">↻</span></button>
     </div>
     <div id="status" class="status">Введите admin-токен и нажмите «Обновить».</div>
-    <div class="rail-foot">Только чтение. Токен хранится в sessionStorage этого браузера.</div>
+    <div class="rail-foot">Метрики обновляются только по GET; адаптеры можно добавлять, включать и удалять. Токен хранится в sessionStorage этого браузера.</div>
   </aside>
 
   <main class="main">
@@ -148,6 +181,49 @@
         <div>
           <div class="token-total" id="tokenTotal"></div>
         </div>
+      </div>
+    </section>
+
+    <section class="section" id="adaptersSection">
+      <div class="section-head">
+        <h2>Адаптеры проектов</h2>
+        <button id="toggleAdapterForm" class="ghost-btn" type="button">Добавить адаптер</button>
+      </div>
+      <div id="adaptersList"></div>
+      <div id="adapterFormWrap" class="adapter-form" hidden>
+        <div class="adapter-form-head">
+          <h3 id="adapterFormTitle">Новый адаптер</h3>
+          <button id="cancelAdapterEdit" class="link-btn" type="button" hidden>Отмена</button>
+        </div>
+        <form id="adapterForm">
+          <div class="form-grid">
+            <label>Название<input id="adName" required placeholder="github-shop"></label>
+            <label>Тип
+              <select id="adType">
+                <option value="http">HTTP / JSON API</option>
+                <option value="github">GitHub Issues</option>
+                <option value="jira">Jira</option>
+                <option value="linear">Linear</option>
+                <option value="sentry">Sentry</option>
+              </select>
+            </label>
+            <label>Пул<select id="adPool" required><option value="">Выберите пул</option></select></label>
+            <label>URL<input id="adUrl" type="url" required placeholder="https://api.github.com/repos/acme/shop/issues?state=open"></label>
+            <label>Source<input id="adSource" placeholder="авто: github / имя"></label>
+            <label>Путь к задачам<input id="adTasksPath" placeholder="авто по типу"></label>
+            <label>Интервал, сек<input id="adInterval" type="number" min="1" max="86400" value="30"></label>
+            <label>Таймаут, сек<input id="adTimeout" type="number" min="1" max="300" value="10"></label>
+            <label>Capabilities<input id="adCaps" placeholder="repo:shop, lang:go, testing"></label>
+            <label>Authorization<input id="adAuth" type="password" placeholder="Bearer ... / Basic ... / ключ Linear" autocomplete="off"></label>
+            <label class="wide">Доп. заголовки JSON<textarea id="adHeaders" rows="2" placeholder='{"X-Feed-Key":"secret"}'></textarea></label>
+            <label class="wide">Defaults JSON (опционально)<textarea id="adDefaults" rows="2" placeholder='{"value":1,"auto_profile":true}'></textarea></label>
+            <label class="check wide" id="clearHeadersWrap" hidden><input id="adClearHeaders" type="checkbox"> Очистить сохранённые заголовки</label>
+          </div>
+          <div class="form-actions">
+            <button class="primary-btn" type="submit" id="adSave">Сохранить адаптер</button>
+            <span class="muted" id="adapterFormNote">Заголовки не показываются после сохранения.</span>
+          </div>
+        </form>
       </div>
     </section>
 
@@ -194,8 +270,19 @@
     }
   }
 
-  async function api(path) {
-    const res = await fetch(path, { headers: { 'Authorization': 'Bearer ' + tokenInput.value.trim() } });
+  let poolsCache = [];
+  let adapterViews = [];
+  let adapterStatuses = [];
+  let editingAdapter = null;
+
+  async function api(path, opts = {}) {
+    const headers = { 'Authorization': 'Bearer ' + tokenInput.value.trim() };
+    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+    const res = await fetch(path, {
+      method: opts.method || 'GET',
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
+    });
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch (e) { throw new Error('Некорректный JSON от ' + path); }
@@ -206,9 +293,17 @@
     return data;
   }
 
+  function fillAdapterPoolSelect(pools, selected) {
+    const el = $('adPool');
+    el.innerHTML = '<option value="">Выберите пул</option>' + pools.map(p =>
+      `<option value="${esc(p.id)}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  }
+
   function fillPoolSelect(pools, selected) {
+    poolsCache = pools;
     poolSelect.innerHTML = '<option value="">Все пулы</option>' + pools.map(p =>
       `<option value="${esc(p.id)}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+    fillAdapterPoolSelect(pools, $('adPool').value);
   }
 
   function renderSavings(s, rangeValue) {
@@ -272,6 +367,174 @@
         <td class="muted">${esc((p.allowed_capabilities || []).join(', ') || '—')}</td></tr>`).join('') + `</table>`;
   }
 
+  function readJSONObject(text, label) {
+    const raw = (text || '').trim();
+    if (!raw) return null;
+    let value;
+    try { value = JSON.parse(raw); } catch (e) { throw new Error(label + ': некорректный JSON'); }
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(label + ': ожидается JSON-объект');
+    return value;
+  }
+
+  function adapterPayloadFromView(v, overrides = {}) {
+    const payload = {
+      name: v.name, type: v.type, pool_id: v.pool_id, url: v.url, method: v.method, source: v.source,
+      interval_seconds: v.interval_seconds, timeout_seconds: v.timeout_seconds, tasks_path: v.tasks_path,
+      field_map: v.field_map || {}, defaults: v.defaults || {},
+      enabled: overrides.enabled !== undefined ? overrides.enabled : v.enabled
+    };
+    if (v.body !== undefined && v.body !== null) payload.body = v.body;
+    return payload;
+  }
+
+  function collectAdapterPayload() {
+    const name = $('adName').value.trim();
+    const poolId = $('adPool').value;
+    const url = $('adUrl').value.trim();
+    if (!name || !poolId || !url) throw new Error('Заполните название, пул и URL.');
+    const payload = { name, type: $('adType').value, pool_id: poolId, url };
+    const source = $('adSource').value.trim();
+    if (source) payload.source = source;
+    const tasksPath = $('adTasksPath').value.trim();
+    if (tasksPath) payload.tasks_path = tasksPath;
+    const interval = Number($('adInterval').value);
+    if (interval) payload.interval_seconds = interval;
+    const timeout = Number($('adTimeout').value);
+    if (timeout) payload.timeout_seconds = timeout;
+
+    const extraHeaders = readJSONObject($('adHeaders').value, 'Доп. заголовки') || {};
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      if (typeof v !== 'string') throw new Error('Доп. заголовки: значения должны быть строками');
+    }
+    const headers = { ...extraHeaders };
+    const auth = $('adAuth').value.trim();
+    if (auth) headers.Authorization = auth;
+    if ($('adClearHeaders').checked) payload.headers = {};
+    else if (Object.keys(headers).length > 0) payload.headers = headers;
+
+    const defaults = readJSONObject($('adDefaults').value, 'Defaults') || {};
+    const caps = $('adCaps').value.split(',').map(s => s.trim()).filter(Boolean);
+    if (caps.length > 0) defaults.capabilities = caps;
+    else delete defaults.capabilities;
+    if (Object.keys(defaults).length > 0 || editingAdapter) payload.defaults = defaults;
+
+    if (editingAdapter) {
+      const v = editingAdapter.view;
+      payload.enabled = v.enabled;
+      payload.method = v.method;
+      if (v.field_map && Object.keys(v.field_map).length > 0) payload.field_map = v.field_map;
+      if (v.body !== undefined && v.body !== null) payload.body = v.body;
+    }
+    return payload;
+  }
+
+  function fillAdapterForm(view) {
+    const defaults = (view && view.defaults) ? view.defaults : {};
+    const caps = Array.isArray(defaults.capabilities) ? defaults.capabilities.join(', ') : '';
+    const rest = { ...defaults };
+    delete rest.capabilities;
+    fillAdapterPoolSelect(poolsCache, view ? view.pool_id : (poolSelect.value || ''));
+    $('adName').value = view ? view.name : '';
+    $('adType').value = view ? view.type : 'http';
+    $('adUrl').value = view ? view.url : '';
+    $('adSource').value = view ? view.source : '';
+    $('adTasksPath').value = view ? view.tasks_path : '';
+    $('adInterval').value = view ? view.interval_seconds : 30;
+    $('adTimeout').value = view ? view.timeout_seconds : 10;
+    $('adCaps').value = caps;
+    $('adDefaults').value = Object.keys(rest).length ? JSON.stringify(rest, null, 2) : '';
+    $('adAuth').value = '';
+    $('adHeaders').value = '';
+    $('adClearHeaders').checked = false;
+    const hasHeaders = view && Array.isArray(view.headers_set) && view.headers_set.length > 0;
+    $('clearHeadersWrap').hidden = !hasHeaders;
+    $('adapterFormTitle').textContent = view ? 'Редактировать адаптер: ' + view.name : 'Новый адаптер';
+    $('adSave').textContent = view ? 'Сохранить изменения' : 'Сохранить адаптер';
+    $('adapterFormNote').className = 'muted';
+    $('adapterFormNote').textContent = view
+      ? (hasHeaders ? 'Заголовки не показываются. Оставьте поля пустыми, чтобы сохранить текущие, или отметьте очистку.' : 'Заголовки не заданы.')
+      : 'Заголовки не показываются после сохранения.';
+  }
+
+  function openAdapterForm(view) {
+    editingAdapter = view ? { view } : null;
+    $('adapterFormWrap').hidden = false;
+    $('toggleAdapterForm').hidden = true;
+    $('cancelAdapterEdit').hidden = !view;
+    fillAdapterForm(view);
+    $('adapterFormWrap').scrollIntoView({ block: 'nearest' });
+  }
+
+  function closeAdapterForm() {
+    editingAdapter = null;
+    $('adapterFormWrap').hidden = true;
+    $('toggleAdapterForm').hidden = false;
+    $('cancelAdapterEdit').hidden = true;
+    $('adapterForm').reset();
+    $('adapterFormNote').className = 'muted';
+    $('adapterFormNote').textContent = 'Заголовки не показываются после сохранения.';
+  }
+
+  function renderAdapters(statuses, views) {
+    adapterStatuses = statuses || [];
+    adapterViews = views || [];
+    const statusById = {};
+    for (const st of adapterStatuses) if (st.id) statusById[st.id] = st;
+    const viewById = {};
+    for (const v of adapterViews) viewById[v.id] = v;
+    const rows = [];
+    for (const v of adapterViews) rows.push({ view: v, st: statusById[v.id] || null });
+    for (const st of adapterStatuses) {
+      if (st.managed && viewById[st.id]) continue;
+      rows.push({ view: null, st });
+    }
+    if (rows.length === 0) {
+      $('adaptersList').innerHTML = '<div class="empty">Адаптеры не настроены. Добавьте первый адаптер для проекта.</div>';
+      return;
+    }
+    $('adaptersList').innerHTML = `<table class="adapters-table"><tr><th>Адаптер</th><th>Пул</th><th>Состояние</th><th>Последний запуск</th><th></th></tr>` + rows.map(({ view, st }) => {
+      const s = st || {}, v = view || {};
+      const id = v.id || s.id || '';
+      const name = v.name || s.name || '—';
+      const type = v.type || s.type || '';
+      const source = v.source || s.source || '';
+      const url = v.url || s.url || '';
+      const poolId = v.pool_id || s.pool_id || '';
+      const pool = poolsCache.find(p => p.id === poolId);
+      const enabled = view ? !!v.enabled : !!s.enabled;
+      const hasError = s.last_error && String(s.last_error).length > 0;
+      const runAt = s.last_run_at ? fmtTime(s.last_run_at) : '—';
+      const stats = s.last_run_at
+        ? `получено ${fmtNum(s.fetched, 0)}; создано ${fmtNum(s.created, 0)}; обновлено ${fmtNum(s.updated, 0)}; без изменений ${fmtNum(s.unchanged, 0)}; ошибок ${fmtNum(s.failed, 0)}`
+        : 'ещё не запускался';
+      const state = hasError ? '<span class="state-pill err">ошибка</span>' : enabled ? '<span class="state-pill on">включён</span>' : '<span class="state-pill off">выключен</span>';
+      let actions = '<span class="static-note">из конфига</span>';
+      if (view && id) {
+        actions = `<div class="actions">
+          <button class="row-btn" data-adapter-action="run" data-id="${esc(id)}">Проверить</button>
+          <button class="row-btn" data-adapter-action="edit" data-id="${esc(id)}">Изменить</button>
+          <button class="row-btn ${enabled ? 'off' : ''}" data-adapter-action="toggle" data-id="${esc(id)}">${enabled ? 'Выключить' : 'Включить'}</button>
+          <button class="row-btn danger" data-adapter-action="delete" data-id="${esc(id)}">Удалить</button>
+        </div>`;
+      }
+      return `<tr>
+        <td><div class="adapter-name">${esc(name)}</div><div class="adapter-meta">${esc(type)}; source: ${esc(source)}</div><div class="adapter-meta">${esc(url)}</div></td>
+        <td>${esc(pool ? pool.name : (poolId || '—'))}</td>
+        <td>${state}</td>
+        <td><div>${esc(runAt)}</div><div class="adapter-meta">${esc(stats)}</div>${hasError ? `<div class="adapter-error">${esc(s.last_error)}</div>` : ''}</td>
+        <td>${actions}</td>
+      </tr>`;
+    }).join('') + `</table>`;
+  }
+
+  async function loadAdapters() {
+    const [statusResp, viewsResp] = await Promise.all([
+      api('/v1/adapters'),
+      api('/v1/adapters/pull')
+    ]);
+    renderAdapters(statusResp.adapters || [], viewsResp.items || []);
+  }
+
   async function refresh() {
     const token = tokenInput.value.trim();
     if (!token) { setStatus('Введите admin-токен.', true); return; }
@@ -290,15 +553,18 @@
       fillPoolSelect(pools, poolId);
       const poolName = {}; pools.forEach(p => poolName[p.id] = p.name);
 
-      const [summary, savings, tasks] = await Promise.all([
+      const [summary, savings, tasks, adapterStatusResp, adapterViewsResp] = await Promise.all([
         api('/v1/metrics/summary?' + qs.toString()),
         api('/v1/metrics/savings?' + qs.toString()).catch(() => null),
-        api('/v1/tasks?limit=100' + (poolId ? '&pool_id=' + encodeURIComponent(poolId) : ''))
+        api('/v1/tasks?limit=100' + (poolId ? '&pool_id=' + encodeURIComponent(poolId) : '')),
+        api('/v1/adapters'),
+        api('/v1/adapters/pull')
       ]);
       renderSavings(savings, rangeValue);
       renderSummary(summary);
       renderTasks(tasks, poolName);
       renderPools(pools);
+      renderAdapters(adapterStatusResp.adapters || [], adapterViewsResp.items || []);
       setStatus('Обновлено: ' + now.toLocaleString('ru-RU') + '; окно: ' + periodLabel(rangeValue) + (poolId ? '; пул: ' + (poolName[poolId] || poolId) : ''));
     } catch (e) {
       setStatus(e.message, true);
@@ -309,6 +575,79 @@
     statusEl.textContent = text;
     statusEl.className = isError ? 'status error' : 'status';
   }
+
+  $('toggleAdapterForm').addEventListener('click', () => openAdapterForm(null));
+  $('cancelAdapterEdit').addEventListener('click', closeAdapterForm);
+  $('adapterForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('adSave');
+    const wasEdit = !!editingAdapter;
+    let payload;
+    try {
+      payload = collectAdapterPayload();
+    } catch (err) {
+      $('adapterFormNote').className = 'adapter-error';
+      $('adapterFormNote').textContent = err.message;
+      return;
+    }
+    const savedName = payload.name;
+    const adapterId = editingAdapter ? editingAdapter.view.id : '';
+    btn.disabled = true;
+    const oldLabel = btn.textContent;
+    btn.textContent = 'Сохранение…';
+    try {
+      if (wasEdit) await api('/v1/adapters/pull/' + encodeURIComponent(adapterId), { method: 'PUT', body: payload });
+      else await api('/v1/adapters/pull', { method: 'POST', body: payload });
+      closeAdapterForm();
+      await refresh();
+      setStatus('Адаптер «' + savedName + '» сохранён');
+      setTimeout(() => { if (tokenInput.value.trim()) loadAdapters().catch(() => {}); }, 1000);
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = oldLabel;
+      $('adapterFormNote').className = 'adapter-error';
+      $('adapterFormNote').textContent = err.message;
+    }
+  });
+  $('adaptersList').addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('button[data-adapter-action]');
+    if (!btn) return;
+    const action = btn.dataset.adapterAction;
+    const id = btn.dataset.id;
+    const view = adapterViews.find(v => v.id === id);
+    if (!view) return;
+    try {
+      if (action === 'edit') {
+        fillAdapterPoolSelect(poolsCache, view.pool_id);
+        openAdapterForm(view);
+        return;
+      }
+      if (action === 'run') {
+        btn.disabled = true;
+        const st = await api('/v1/adapters/pull/' + encodeURIComponent(id) + '/run', { method: 'POST' });
+        await loadAdapters();
+        if (st && st.last_error) setStatus('Адаптер «' + view.name + '»: ' + st.last_error, true);
+        else setStatus('Адаптер «' + view.name + '» проверен: создано ' + fmtNum(st.created, 0) + ', обновлено ' + fmtNum(st.updated, 0) + ', без изменений ' + fmtNum(st.unchanged, 0) + ', ошибок ' + fmtNum(st.failed, 0));
+        return;
+      }
+      if (action === 'toggle') {
+        await api('/v1/adapters/pull/' + encodeURIComponent(id), { method: 'PUT', body: adapterPayloadFromView(view, { enabled: !view.enabled }) });
+        await loadAdapters();
+        setStatus('Адаптер «' + view.name + '» ' + (view.enabled ? 'выключен' : 'включён'));
+        return;
+      }
+      if (action === 'delete') {
+        if (!confirm('Удалить адаптер «' + view.name + '»? Уже импортированные задачи останутся.')) return;
+        await api('/v1/adapters/pull/' + encodeURIComponent(id), { method: 'DELETE' });
+        if (editingAdapter && editingAdapter.view.id === id) closeAdapterForm();
+        await loadAdapters();
+        setStatus('Адаптер «' + view.name + '» удалён');
+      }
+    } catch (err) {
+      btn.disabled = false;
+      setStatus(err.message, true);
+    }
+  });
 
   $('load').addEventListener('click', refresh);
   tokenInput.addEventListener('keydown', e => { if (e.key === 'Enter') refresh(); });

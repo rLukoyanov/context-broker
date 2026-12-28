@@ -53,16 +53,17 @@ func main() {
 		slog.Error("load adapters config", "error", err)
 		os.Exit(1)
 	}
-	var adapterMgr *adapters.Manager
+	// The manager is always started: besides static config-file adapters it
+	// also watches DB-managed pull adapters added via the API/dashboard UI.
+	adapterMgr, err := adapters.NewManager(svc, adapterCfg)
+	if err != nil {
+		slog.Error("init adapters", "error", err)
+		os.Exit(1)
+	}
+	adapterMgr.Start(ctx)
+	// Registered after pool.Close, so it runs first on shutdown (LIFO).
+	defer adapterMgr.Wait()
 	if len(adapterCfg.Adapters) > 0 {
-		adapterMgr, err = adapters.NewManager(svc, adapterCfg)
-		if err != nil {
-			slog.Error("init adapters", "error", err)
-			os.Exit(1)
-		}
-		adapterMgr.Start(ctx)
-		// Registered after pool.Close, so it runs first on shutdown (LIFO).
-		defer adapterMgr.Wait()
 		slog.Info("task adapters configured", "count", len(adapterCfg.Adapters))
 	}
 	app := &httpapi.App{Svc: svc, Cfg: cfg, Adapters: adapterMgr}

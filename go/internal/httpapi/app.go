@@ -295,6 +295,7 @@ func (a *App) registerRoutes(mux *http.ServeMux) {
 	a.registerTaskRoutes(mux)
 	a.registerArtifactRoutes(mux)
 	a.registerAdapterRoutes(mux)
+	a.registerPullAdapterRoutes(mux)
 	a.registerHookRoutes(mux)
 	a.registerCodeGraphRoutes(mux)
 	a.registerBatchPlannerRoutes(mux)

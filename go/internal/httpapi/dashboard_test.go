@@ -23,7 +23,7 @@ func TestDashboardServesReadOnlyPage(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Context Broker — Dashboard", "Сэкономлено токенов", "/v1/metrics/savings", "/v1/metrics/summary",
-		"Authorization", "sessionStorage", "Только чтение",
+		"/v1/adapters/pull", "Добавить адаптер", "Authorization", "sessionStorage",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("dashboard HTML missing %q", want)

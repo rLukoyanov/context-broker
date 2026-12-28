@@ -224,12 +224,38 @@ func (a *App) registerAdapterRoutes(mux *http.ServeMux) {
 		if a.Adapters != nil {
 			statuses = a.Adapters.Statuses()
 		}
+		// Ensure stored adapters are visible even if the manager is nil or has
+		// not synced them yet (for example in a read-only API process).
+		seen := map[string]bool{}
+		for _, st := range statuses {
+			if st.ID != "" {
+				seen[st.ID] = true
+			}
+		}
+		if a.Svc != nil {
+			if views, err := a.Svc.ListPullAdapters(r.Context(), auth.WorkspaceID); err == nil {
+				for _, v := range views {
+					if seen[v.ID] {
+						continue
+					}
+					statuses = append(statuses, adapters.Status{
+						ID: v.ID, Managed: true, Name: v.Name, Type: v.Type, PoolID: v.PoolID,
+						URL: v.URL, Source: v.Source, Enabled: v.Enabled, IntervalSeconds: v.IntervalSeconds,
+					})
+				}
+			}
+		}
 		a.writeJSON(w, http.StatusOK, map[string]any{
 			"adapters": statuses,
 			"endpoints": map[string]any{
 				"http_push":    "POST /v1/adapters/http/tasks",
 				"http_batch":   "POST /v1/adapters/http/tasks/batch",
 				"http_cancel":  "POST /v1/adapters/http/tasks/cancel",
+				"pull_list":    "GET /v1/adapters/pull",
+				"pull_create":  "POST /v1/adapters/pull",
+				"pull_update":  "PUT /v1/adapters/pull/{id}",
+				"pull_delete":  "DELETE /v1/adapters/pull/{id}",
+				"pull_run":     "POST /v1/adapters/pull/{id}/run",
 				"tasks_filter": "GET /v1/tasks?source=<source>&external_id=<id>",
 			},
 		})
