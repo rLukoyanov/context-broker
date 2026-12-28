@@ -57,7 +57,7 @@
 <header>
   <div>
     <h1>Context Broker — Dashboard</h1>
-    <div class="sub">read-only · CVT · pass rate · wait · cache read/write · experiments</div>
+    <div class="sub">read-only · CVT · pass rate · wait · cache read/write · tokens saved · experiments</div>
   </div>
   <div class="controls">
     <input id="token" type="password" placeholder="Admin token (cb_adm_...)" autocomplete="off">
@@ -94,6 +94,11 @@
       <div id="assurance"></div>
       <div id="fairness" style="margin-top:14px"></div>
     </div>
+  </section>
+
+  <section class="card" style="margin-bottom:16px">
+    <h2>Экономия токенов: context vs baseline <small>из /v1/metrics/savings</small></h2>
+    <div id="savings"></div>
   </section>
 
   <section class="cols">
@@ -191,6 +196,38 @@
         : `<div class="empty">Нет данных</div>`);
   }
 
+  function renderSavings(s) {
+    if (!s || s._error) {
+      $('savings').innerHTML = `<div class="empty">Не удалось получить /v1/metrics/savings: ${esc((s && s._error) || 'нет данных')}</div>`;
+      return;
+    }
+    const t = s.treatment || {}, c = s.control || {};
+    const ctxLine = `context: ${fmtNum(t.verified_tasks,0)} verified · ${t.tokens_per_verified_task == null ? '—' : fmtNum(t.tokens_per_verified_task,0) + ' токенов/задачу'} · CVT ${fmtUsd(t.cost_per_verified_task_usd,5)}`;
+    const baseLine = `baseline: ${fmtNum(c.verified_tasks,0)} verified · ${c.tokens_per_verified_task == null ? '—' : fmtNum(c.tokens_per_verified_task,0) + ' токенов/задачу'} · CVT ${fmtUsd(c.cost_per_verified_task_usd,5)}`;
+    if (!s.available) {
+      const reasons = (s.reason_codes || []).join(', ');
+      $('savings').innerHTML = `<div class="empty">Сравнение недоступно${reasons ? ' (' + esc(reasons) + ')' : ''}: нужны verified-задачи и в context, и в baseline за это окно.
+        <div class="muted" style="margin-top:8px">${esc(ctxLine)}<br>${esc(baseLine)}</div>
+        <div class="muted" style="margin-top:8px">Запустите baseline- или shadow-сессии (или auto A/B), чтобы появилась база для сравнения.</div></div>`;
+      return;
+    }
+    const sv = s.saved || {};
+    const tokens = sv.tokens_per_task == null ? '—' : ((sv.tokens_per_task > 0 ? '+' : '') + fmtNum(sv.tokens_per_task, 0));
+    const tokenPct = sv.tokens_per_task_pct == null ? '—' : ((sv.tokens_per_task_pct > 0 ? '+' : '') + fmtNum(sv.tokens_per_task_pct, 1) + '%');
+    const totalTokens = sv.estimated_total_tokens == null ? '—' : fmtNum(sv.estimated_total_tokens, 0);
+    const cost = sv.cost_per_task_usd == null ? '—' : fmtUsd(sv.cost_per_task_usd, 5);
+    const costPct = sv.cost_per_task_pct == null ? '—' : ((sv.cost_per_task_pct > 0 ? '+' : '') + fmtNum(sv.cost_per_task_pct, 1) + '%');
+    const totalCost = sv.estimated_total_cost_usd == null ? '—' : fmtUsd(sv.estimated_total_cost_usd, 5);
+    const color = (sv.tokens_per_task == null || sv.tokens_per_task >= 0) ? 'var(--green)' : 'var(--red)';
+    $('savings').innerHTML = `<div class="grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:0">
+      ${kpiCard('tokens saved / task', tokens, `context ${fmtNum(t.tokens_per_verified_task,0)} vs baseline ${fmtNum(c.tokens_per_verified_task,0)}`, color)}
+      ${kpiCard('tokens saved', tokenPct, `≈ ${totalTokens} токенов на ${fmtNum(t.verified_tasks,0)} context-задач`, color)}
+      ${kpiCard('CVT saved / task', cost, `${costPct} · ≈ ${totalCost} на ${fmtNum(t.verified_tasks,0)} задач`, color)}
+    </div>
+    <div class="muted" style="margin-top:10px">${esc(ctxLine)} · ${esc(baseLine)}</div>
+    <div class="muted" style="margin-top:4px">Экономия = baseline − context; total — оценка, если ту же работу выполнить на baseline-политике.</div>`;
+  }
+
   function renderExperiments(rep) {
     const groups = rep.groups || [];
     if (!groups.length) { $('experiments').innerHTML = '<div class="empty">Нет данных эксперимента</div>'; return; }
@@ -254,12 +291,14 @@
       poolsCache = pools;
       const poolName = {}; pools.forEach(p => poolName[p.id] = p.name);
 
-      const [summary, experiments, tasks] = await Promise.all([
+      const [summary, savings, experiments, tasks] = await Promise.all([
         api('/v1/metrics/summary?' + qs.toString()),
+        api('/v1/metrics/savings?' + qs.toString()).catch(e => ({ _error: e.message, available: false })),
         api('/v1/metrics/experiments?' + new URLSearchParams({ from: from.toISOString(), to: now.toISOString() }).toString()).catch(e => ({ groups: [], _error: e.message })),
         api('/v1/tasks?limit=100' + (poolId ? '&pool_id=' + encodeURIComponent(poolId) : ''))
       ]);
       renderSummary(summary);
+      renderSavings(savings);
       renderExperiments(experiments);
       renderTasks(tasks, poolName);
       renderPools(pools);
