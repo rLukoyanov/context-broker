@@ -87,7 +87,7 @@ func resetDB(t *testing.T) {
 	_, err := testPoolDB.Exec(context.Background(), `TRUNCATE TABLE
 		idempotency_keys, usage_records, decisions, verifications, resource_locks, leases,
 		session_manifest_entries, sessions, task_dependencies, tasks, artifact_versions,
-		artifacts, pools RESTART IDENTITY CASCADE`)
+		artifacts, pools, code_edges RESTART IDENTITY CASCADE`)
 	if err != nil {
 		t.Fatalf("reset db: %v", err)
 	}

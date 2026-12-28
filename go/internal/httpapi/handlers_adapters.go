@@ -34,6 +34,7 @@ func externalToTaskCreate(in domain.ExternalTaskInput) domain.TaskCreateInput {
 		Capabilities: in.Capabilities, ContextNeeds: in.ContextNeeds,
 		Dependencies: in.Dependencies, WriteScope: in.WriteScope,
 		Verification: in.Verification, MaxFailures: in.MaxFailures, Metadata: in.Metadata,
+		AutoProfile: in.AutoProfile,
 	}
 }
 

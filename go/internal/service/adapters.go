@@ -198,6 +198,16 @@ func (s *Service) UpsertExternalTask(ctx context.Context, workspaceID string, in
 			if err != nil {
 				return err
 			}
+			if in.AutoProfile != nil && *in.AutoProfile && len(in.ContextNeeds) == 0 {
+				// Preserve previously auto-profiled needs when checking whether
+				// the external payload changed; they are recomputed after an
+				// actual update.
+				if existing.ContextNeeds != nil {
+					prep.needs = existing.ContextNeeds
+				} else {
+					prep.needs = []domain.ContextNeed{}
+				}
+			}
 			if externalTaskUnchanged(existing, existingDeps, in, prep, externalURL, metadataJSON) {
 				views, err := s.taskViews(ctx, tx, []*domain.TaskRow{existing})
 				if err != nil {
@@ -275,6 +285,16 @@ func (s *Service) UpsertExternalTask(ctx context.Context, workspaceID string, in
 	})
 	if err != nil {
 		return nil, "", err
+	}
+	if in.AutoProfile != nil && *in.AutoProfile && len(in.ContextNeeds) == 0 && action != "unchanged" {
+		profiled, err := s.autoProfileTask(ctx, workspaceID, view.ID)
+		if err != nil {
+			return nil, "", err
+		}
+		if profiled != nil {
+			view = profiled
+			notify = true
+		}
 	}
 	if notify {
 		s.Notifier.Notify()

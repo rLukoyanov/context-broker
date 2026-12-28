@@ -247,6 +247,15 @@ func (s *Service) CreateTask(ctx context.Context, workspaceID string, in domain.
 	if err != nil {
 		return nil, err
 	}
+	if in.AutoProfile != nil && *in.AutoProfile && len(in.ContextNeeds) == 0 {
+		profiled, err := s.autoProfileTask(ctx, workspaceID, view.ID)
+		if err != nil {
+			return nil, err
+		}
+		if profiled != nil {
+			view = profiled
+		}
+	}
 	s.Notifier.Notify()
 	return view, nil
 }

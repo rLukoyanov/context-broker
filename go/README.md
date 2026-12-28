@@ -1,6 +1,6 @@
 # Context Broker — Go implementation (MVP)
 
-Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач (HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры, раздел 2.9) и V1 hooks/gateway адаптер телеметрии с отдельным ingest-токеном (раздел 2.10).
+Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач (HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры, раздел 2.9) V1 hooks/gateway адаптер телеметрии с отдельным ingest-токеном (раздел 2.10) и граф кода с автопрофилем `context_needs` (раздел 2.11).
 
 Go-сервис самодостаточен: для работы нужны только бинарник и PostgreSQL. Node.js/TypeScript в рантайме не используются.
 
@@ -81,11 +81,13 @@ internal/domain        чистые правила: типы/JSON-view, path-loc
 internal/service       прикладной слой и транзакции: пулы, задачи, артефакты, сессии/манифест,
                        планировщик, lease/верификация, решения, usage, метрики, идемпотентность,
                        upsert внешних задач (UpsertExternalTask / CancelExternalTask),
-                       hooks/gateway телеметрия (ProcessHooks)
+                       hooks/gateway телеметрия (ProcessHooks), code graph storage/профилирование
 internal/adapters      адаптеры задач: конфиг pull-адаптеров, HTTP-поллер с field_map/defaults, Manager
+internal/codegraph     чистый анализатор кода: импорты Go/Python/JS/TS, test links, git co-change, Profile()
 internal/httpapi       REST /v1, auth (admin/session/ingest), строгая валидация JSON, ошибки,
                        MCP Streamable HTTP /v1/mcp, HTTP push-адаптер /v1/adapters/http/*,
-                       hooks-адаптер /v1/adapters/hooks/{sessionId} и статус /v1/adapters
+                       hooks-адаптер /v1/adapters/hooks/{sessionId}, code-graph API /v1/code-graph/*,
+                       профилирование /v1/tasks/{id}/profile и статус /v1/adapters
 internal/notify        in-process notifier для long-poll next_task
 internal/config        env-конфиг
 internal/db            pgxpool, WithTx, embed-миграции с таблицей schema_migrations
@@ -189,6 +191,7 @@ blocked ──(все зависимости done)──▶ ready ──next_tas
 | `POST /v1/tasks`, `GET /v1/tasks`, `GET /v1/tasks/{id}`, `PATCH /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` | admin | Задачи; PATCH только для `blocked/ready` и с `If-Match`; фильтры списка `pool_id`, `status`, `capability`, `source`, `external_id`, `limit`, `cursor` |
 | `POST /v1/adapters/http/tasks`, `POST /v1/adapters/http/tasks/batch`, `POST /v1/adapters/http/tasks/cancel`, `GET /v1/adapters` | admin | HTTP push-адаптер задач, отмена внешней задачи, статус настроенных pull-адаптеров (раздел 2.9) |
 | `POST /v1/adapters/hooks/{sessionId}` | admin / ingest / владелец сессии | V1 hooks/gateway адаптер телеметрии: tool calls, usage, compaction → манифест и usage (раздел 2.10) |
+| `POST /v1/code-graph/build`, `POST/GET /v1/code-graph/edges`, `POST /v1/tasks/{taskId}/profile` | admin | Граф кода: индексация checkout, внешние LSP/SCIP/manual рёбра, автопрофиль `context_needs` (раздел 2.11) |
 | `GET/PUT /v1/sessions/{id}/context-manifest`, `POST /v1/sessions/{id}/context-events` | admin / ingest (телеметрия) / владелец | Ingest-токен допущен только к телеметрии; source `gateway/hooks/sdk` разрешён только admin/ingest |
 | `POST /v1/artifacts/versions`, `GET /v1/artifacts/{id}`, `GET /v1/artifacts/{id}/versions/{version}` | admin | Регистрация версий, метаданные (без content) |
 | `POST /v1/sessions`, `GET /v1/sessions/{id}`, `PATCH /v1/sessions/{id}`, `POST /v1/sessions/{id}/close` | admin (GET — владелец/admin) | Сессии; `frame` нельзя менять после первого lease (`409 FRAME_LOCKED`); `close` поддерживает `revoke_leases` |
@@ -425,6 +428,59 @@ curl -X POST http://127.0.0.1:8787/v1/adapters/hooks/$SESSION_ID \
 - **Один батч — одна ревизия.** Как и `context-events`, пачка событий увеличивает `manifest_revision` на 1 (только если были применённые события). Если все события `ignored`/`unmatched`, ревизия не меняется.
 - **Совместимость с Claude Code / OpenHands / своим gateway.** Достаточно настроить хук на POST в `/v1/adapters/hooks/{sessionId}` и передавать имя инструмента, `file_path` и (опционально) usage — либо отправлять уже нормализованные события `usage`/`compaction`/`reset`. Пример payload выше покрывает основной цикл: чтение → запись → usage → компакция.
 
+### 2.11. Граф кода и автопрофиль `context_needs`
+
+Чтобы не задавать `context_needs` каждой задаче вручную, добавлен граф кода и профилировщик, который выводит нужный контекст из структуры репозитория и истории изменений. Он работает поверх `code_edges` (миграция `0003_code_graph.sql`): узлы — refs артефактов (`repo://...`), рёбра — типизированные связи. Ядро планировщика не меняется: профиль — это обычные `ContextNeed`, которые затем проходят `context_delta`, locality gate и scoring.
+
+**Источники рёбер:**
+- `imports` — встроенный анализ импортов: Go (по `go.mod`: `example.com/shop/pkg/bar` → файлы пакета), Python (`import`/`from ... import`, включая относительные), JS/TS (`import/export/require` с разрешением расширений и `index.*`). Confidence 0.7–0.75.
+- `test_of` — по соглашениям об именах: `foo_test.go → foo.go`, `*.test.ts/*.spec.ts`, `test_*.py`/`*_test.py`, `*Test.java` → исходник. Confidence 1.0.
+- `co_change` — по истории git (`git log --name-only`, до 1000 последних коммитов): для каждой пары файлов, менявшихся вместе, `weight = число коммитов`, `confidence = commits / max(changes_a, changes_b)`; рёбра с confidence < 0.2 отбрасываются.
+- `symbol`, `reference`, `related` — внешние рёбра: их можно запушить из LSP/SCIP/tree-sitter пайплайна или вручную через `POST /v1/code-graph/edges` (они не удаляются при переиндексации).
+
+**API (только admin):**
+
+```bash
+# 1. Проиндексировать checkout (читает файлы с сервера; include_git по умолчанию true)
+curl -X POST http://127.0.0.1:8787/v1/code-graph/build \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"root":"/abs/path/to/repo","repo_ref":"repo://shop/","include_git":true,"max_commits":200}'
+# → 200 {"repo_ref":"repo://shop/","files":120,"edges":87,"imports":54,"test_links":28,
+#        "co_change_edges":5,"git_used":true,"skipped_files":0}
+
+# 2. Добавить внешние рёбра (например, из SCIP/LSP)
+curl -X POST http://127.0.0.1:8787/v1/code-graph/edges \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"edges":[{"from_ref":"repo://shop/pkg/foo.go","to_ref":"repo://shop/pkg/unrelated.go",
+                 "kind":"symbol","weight":2,"confidence":0.9,"evidence":{"tool":"scip"}}]}'
+
+# 3. Посмотреть рёбра: фильтры ref (любой конец) и kind, счётчики по видам
+curl "http://127.0.0.1:8787/v1/code-graph/edges?ref=repo://shop/pkg/foo.go&limit=100" \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN"
+
+# 4. Автопрофиль задачи: preview или apply
+curl -X POST http://127.0.0.1:8787/v1/tasks/$TASK_ID/profile \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"apply":true,"seed_refs":["repo://shop/pkg/extra.go"],"max_needs":8,"min_confidence":0.3,"max_depth":2}'
+```
+
+`POST /v1/tasks` и `ExternalTaskInput` (push/pull адаптеры, `defaults` в конфиге) поддерживают `"auto_profile": true`: если задача создана без `context_needs`, профиль применяется сразу при создании/обновлении. Это удобно для внешних задач (GitHub/Jira/HTTP): достаточно заголовка с упоминанием файла или `write_scope`.
+
+**Как строится профиль (`codegraph.Profile`):**
+1. **Seeds** (всегда `necessity=must`, `confidence=1.0`):
+   - `write_scope` задачи: точный ref → `operation=edit`; префикс, оканчивающийся на `/`, → все артефакты под ним (`edit`);
+   - явные `seed_refs` из запроса → `operation=read`;
+   - упоминания артефактов в `title + goal + acceptance_criteria`: полный ref, имя файла (`foo.go`) или путь-суффикс (`web/app.ts`) → `operation=read`.
+2. **BFS по рёбрам** от seeds до `max_depth` (по умолчанию 2, максимум 3), с затуханием уверенности `0.6^(depth-1)`:
+   - `test_of`: тест для seed-исходника → `should read`, confidence `0.9`; исходник под тестом → `should read`, `0.95`;
+   - `imports`: зависимость, которую импортирует seed → `should read`, confidence `edge.confidence * 0.85` (`0.595` для Go, `0.638` для JS/TS); обратное ребро (кто импортирует seed) → `may read`, `edge.confidence * 0.45`;
+   - `co_change`: `should read` при итоговом confidence ≥ 0.5, иначе `may read`, база `edge.confidence * 0.9`;
+   - `symbol` / `reference` / `related`: `should read`, `edge.confidence * 0.8`.
+3. **Фильтры:** в профиль попадают только refs, зарегистрированные в `artifacts` (никаких «висячих» must-артефактов); итоговый confidence должен быть ≥ `min_confidence` (по умолчанию 0.3); сортировка — `must → should → may`, затем confidence desc, затем ref; обрезка до `max_needs` (по умолчанию 8, максимум 50).
+4. **Apply:** для задачи в `blocked`/`ready` `context_needs` заменяются профилем, `write_scope` дополняется refs из нужд с `operation in edit/create/delete` (существующий scope сохраняется), `revision += 1`. Для `leased`/`verification_pending`/`done`/`failed`/`cancelled` — `409 TASK_LEASED`; preview (`apply=false`) ничего не меняет. `reason` каждого need начинается с `code_graph:` и содержит источник (`seed (write_scope)`, `imports bar.go (via foo.go)`, `test_of foo_test.go (via foo.go)`, `co_change ...`, `symbol ...`).
+
+Ограничения: анализатор встроенный и эвристический (без реального парсинга AST/tree-sitter и без запуска LSP/SCIP); для точного графа символов используйте импорт внешних рёбер; `POST /v1/code-graph/build` читает локальную файловую систему от имени процесса сервера (только admin, не предназначен для недоверенных пользователей); git co-change учитывает не более 50 файлов на коммит и 1000 коммитов.
+
 ---
 
 ## 3. Тесты и результаты
@@ -435,7 +491,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 41 тест:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 44 теста:
 
 - `internal/domain/scoring_test.go` (6): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback.
 - `internal/httpapi/scheduler_test.go` (6): hot vs cold + lease limit; locality gate fallback; long-poll с пробуждением; `WAIT_TIMEOUT`; сериализация write scope и освобождение после release; `must_refresh` и инвалидация манифеста после complete.
@@ -448,6 +504,8 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/adapters/adapters_test.go` (4): дефолты и валидация конфига pull-адаптеров, загрузка inline/файла, разрешение путей `field_map` (включая индексы массивов), маппинг элемента фида с `defaults`, авто-`external_id` и числовыми ID.
 - `internal/httpapi/adapters_test.go` (2): HTTP push — создание/обновление по `(source, external_id)`, независимость источников, `unchanged` для leased/cancelled без перезаписи, внешняя отмена с отзывом lease, валидация/авторизация, батч с частичными ошибками, `GET /v1/adapters`; HTTP pull — импорт фида с `field_map`/`defaults`, идемпотентный повторный опрос без revision bump, устойчивость к битому элементу, ошибка авторизации у источника, фоновый `Manager` и статус адаптера через `GET /v1/adapters`.
 - `internal/service/hooks_test.go` (2): маппинг `file_path + repo_root + repo_ref` → ref артефакта (включая Windows-пути, относительные пути, пути вне checkout) и классификация хостов/инструментов (`PostToolUse`/`post_tool_use`, read/write/edit, action override).
+- `internal/codegraph/codegraph_test.go` (2): индексация импортов Go/Python/JS/TS, test links, git co-change (реальный временный git-репозиторий), профилирование seeds по `write_scope`/тексту/префиксу, BFS глубины 2, confidence/порядок, `min_confidence`/`max_needs`, внешние symbol-рёбра.
+- `internal/httpapi/codegraph_test.go` (1): `POST /v1/code-graph/build` (включая не-git checkout), `GET /edges` с фильтрами и счётчиками, ручные рёбра и валидация, `auto_profile` при создании задачи и через push-адаптер, preview/apply профиля, `409 TASK_LEASED` для leased-задачи, ошибки валидации и `403` для session-токена.
 - `internal/httpapi/hooks_test.go` (1): ingest-токен (доступ только к телеметрии, `403` на `next_task`/пулы/`context`), hooks-адаптер (Read → `artifacts_seen`, Edit → `artifact_written`, usage → бюджет, `PreCompact` → `compaction`, `ignored`/`unmatched`), доверие источников (ingest `hooks`/`gateway` vs session `self_report` с confidence 0.4 и `AFFINITY_FRESH` вместо `AFFINITY_HOT`), изоляция сессий и валидация.
 
 Артефакты прогона лежат в `../results`:
@@ -476,6 +534,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - **`POST /v1/pools/{id}` PATCH с `budget`:** объект `budget` заменяется целиком (как в TS), `monthly_limit_usd` без поля сбрасывается в `null`.
 - **Миграции:** Go-раннер записывает имена файлов (`0001_init.sql`), но распознаёт zero-padding алиасы (`001_init.sql`) в `schema_migrations`, поэтому одна БД может использоваться и TS-, и Go-сервером без повторного применения схемы.
 - **Метрики:** `stale_context_incidents` и `conflict_incidents` всегда `0` — заглушки контракта, как и в TS.
+- **Граф кода и автопрофиль добавлены только в Go-версию** (в TS-эталоне их нет). Встроенный индексатор — эвристический: импорты Go/Python/JS/TS, test links по именам, git co-change; AST/tree-sitter/LSP/SCIP не запускаются, для них предусмотрен импорт рёбер через `POST /v1/code-graph/edges`. Профиль — рекомендация с confidence, а не замена ручному `context_needs`; `auto_profile` по умолчанию выключен.
 - **Hooks/gateway адаптер и ingest-токен добавлены только в Go-версию** (в TS-эталоне их нет). Адаптер generic: эвристики распознавания инструментов покрывают распространённые имена (`Read`, `Edit`, `Write`, `MultiEdit`, `apply_patch`, ...), для остальных инструментов используйте явные `action`/`artifact_*`; реальные метрики prompt cache провайдера по-прежнему не считываются (cache_state — заявленный хук), автоматической настройки хуков в Claude Code/OpenHands нет — хук настраивается на стороне harness.
 - **Адаптеры задач добавлены только в Go-версию** (в TS-эталоне их нет). Реализованы generic HTTP push и HTTP pull; специализированных коннекторов Jira/Linear/GitHub/Sentry и двусторонней синхронизации статусов (кроме `cancel` и обновления очереди) нет. Push-эндпоинты используют admin-токен (отдельного ingest-токена `cb_ing_` пока нет). Pull-адаптеры работают в процессе `cmd/context-broker`; при нескольких репликах они опрашивают источник параллельно (это безопасно благодаря upsert по `(source, external_id)`, но создаёт лишние запросы). Автоматической отмены задач, исчезнувших из фида, нет — для этого нужно явно вызвать `POST /v1/adapters/http/tasks/cancel`.
 - **Не входит в MVP** (согласно промпту): UI/дашборд, batch-планировщик, ML/bandit, handoff/retire, prefetch, OAuth/SSO, перенос `eval/` и `pilot/` на Go.
@@ -490,7 +549,7 @@ go/
 ├── Makefile
 ├── README.md
 ├── adapters.example.json       # пример конфигурации HTTP pull-адаптеров
-├── migrations/                 # 0001_init.sql, 0002_task_adapters.sql + embed.go
+├── migrations/                 # 0001_init.sql, 0002_task_adapters.sql, 0003_code_graph.sql + embed.go
 ├── scripts/render-charts.sh    # SVG → PNG через headless Chrome (если установлен)
 ├── scripts/make-summary.py     # генерация results/test-summary.md
 ├── cmd/
@@ -501,6 +560,7 @@ go/
 │   └── cb-report/              # демо-сценарий и графики
 └── internal/
     ├── adapters/               # Source, HTTPConfig, HTTPPoller, Manager (pull-адаптеры)
+    ├── codegraph/              # индексатор импортов/тестов/git co-change + Profile()
     ├── service/hooks.go        # ProcessHooks: hooks/gateway телеметрия → context events/usage
     ├── apperr/                 # коды и HTTP-статусы ошибок, JSON-конверт
     ├── config/                 # env-конфиг

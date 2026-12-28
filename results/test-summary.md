@@ -1,9 +1,9 @@
 # Context Broker (Go) — результаты проверки
 
-- Дата прогона: `2026-12-28T14:31:10Z`
+- Дата прогона: `2026-12-28T14:40:24Z`
 - Команды: `make results` (= `go test -race -count=1 -v ./...`, coverage-прогон, `cb-report`)
-- Итог: **41 тестов пройдено, 0 провалено**
-- Покрытие (`-coverpkg=./...`): **60.5%**
+- Итог: **44 тестов пройдено, 0 провалено**
+- Покрытие (`-coverpkg=./...`): **63.1%**
 - Полный лог: [`test-results.txt`](test-results.txt), покрытие: [`coverage-summary.txt`](coverage-summary.txt), [`coverage.html`](coverage.html), данные сценария: [`report.json`](report.json), галерея: [`index.html`](index.html)
 
 ## Пройденные тесты
@@ -14,43 +14,46 @@
 | 2 | `TestLoadConfigInlineAndFile` | 0.00 |
 | 3 | `TestValueAtPath` | 0.00 |
 | 4 | `TestMapItemFieldMapDefaultsAndAutoID` | 0.00 |
-| 5 | `TestLockKeysOverlap` | 0.00 |
-| 6 | `TestWriteScopeConflicts` | 0.00 |
-| 7 | `TestBuildContextDelta` | 0.00 |
-| 8 | `TestBuildContextDeltaMissingMustArtifact` | 0.00 |
-| 9 | `TestScoringPrefersHotLowDelta` | 0.00 |
-| 10 | `TestScoringFallback` | 0.00 |
-| 11 | `TestHTTPPushAdapterUpsertLifecycle` | 0.17 |
-| 12 | `TestHTTPPullAdapterImportsFeedAndManagerStatus` | 0.10 |
-| 13 | `TestIdempotencyConflictAndKeyMismatch` | 0.10 |
-| 14 | `TestCancelTaskRevokesLease` | 0.09 |
-| 15 | `TestArtifactVersionConflictAndMeta` | 0.04 |
-| 16 | `TestMetricsSummaryAggregatesCompletedAndFailedTasks` | 0.13 |
-| 17 | `TestAuthErrorsValidationAndIfMatch` | 0.04 |
-| 18 | `TestGetContextPinnedVersionDiffAndExcerpt` | 0.07 |
-| 19 | `TestIngestTokenAndHooksTelemetryAdapter` | 0.09 |
-| 20 | `TestLeaseIdempotencyEvidenceAndReplay` | 0.07 |
-| 21 | `TestHeartbeatCapsAtMaxExpires` | 0.04 |
-| 22 | `TestSweeperExpiresLeaseAndFencesNextAttempt` | 1.23 |
-| 23 | `TestFailRetriesMechanicalSameSessionAndAvoidsAfterApproach` | 0.09 |
-| 24 | `TestReleaseDoesNotCountAsFailureAndFailsAfterTooMany` | 0.11 |
-| 25 | `TestExternalVerificationFlow` | 0.18 |
-| 26 | `TestMCPToolsetAndFullWorkflow` | 0.19 |
-| 27 | `TestMCPRejectsMissingAndAdminTokens` | 0.01 |
-| 28 | `TestSchedulerPrefersHotLowDeltaThenLeaseLimit` | 0.10 |
-| 29 | `TestSchedulerLocalityGateFallsBackToPriority` | 0.07 |
-| 30 | `TestSchedulerLongPollWakesOnTaskCreation` | 0.35 |
-| 31 | `TestSchedulerWaitTimeoutReturnsNoTask` | 1.04 |
-| 32 | `TestSchedulerSerializesWriteScopesAndReleasesLocks` | 0.08 |
-| 33 | `TestSchedulerMustRefreshOutdatedVersionAndInvalidatesOnCompletion` | 0.05 |
-| 34 | `TestIsolatesSessionTokensAndEnforcesArtifactACLs` | 0.06 |
-| 35 | `TestManifestSourceRestrictionsAndRevisionChecks` | 0.05 |
-| 36 | `TestCloseSessionBlocksActiveLeaseAndRevokesOnRequest` | 0.08 |
-| 37 | `TestSessionBudgetExhausted` | 0.04 |
-| 38 | `TestDependenciesBlockUnblockAndRejectCycles` | 0.06 |
-| 39 | `TestStandaloneMCPHandlerAndSessionServer` | 0.11 |
-| 40 | `TestDeriveArtifactRef` | 0.00 |
-| 41 | `TestHookAndToolClassification` | 0.00 |
+| 5 | `TestBuildImportsTestLinksAndProfile` | 0.01 |
+| 6 | `TestGitCoChangeEdges` | 1.08 |
+| 7 | `TestLockKeysOverlap` | 0.00 |
+| 8 | `TestWriteScopeConflicts` | 0.00 |
+| 9 | `TestBuildContextDelta` | 0.00 |
+| 10 | `TestBuildContextDeltaMissingMustArtifact` | 0.00 |
+| 11 | `TestScoringPrefersHotLowDelta` | 0.00 |
+| 12 | `TestScoringFallback` | 0.00 |
+| 13 | `TestHTTPPushAdapterUpsertLifecycle` | 0.17 |
+| 14 | `TestHTTPPullAdapterImportsFeedAndManagerStatus` | 0.12 |
+| 15 | `TestIdempotencyConflictAndKeyMismatch` | 0.06 |
+| 16 | `TestCancelTaskRevokesLease` | 0.06 |
+| 17 | `TestArtifactVersionConflictAndMeta` | 0.02 |
+| 18 | `TestMetricsSummaryAggregatesCompletedAndFailedTasks` | 0.09 |
+| 19 | `TestAuthErrorsValidationAndIfMatch` | 0.03 |
+| 20 | `TestCodeGraphBuildEdgesAndAutoProfile` | 0.11 |
+| 21 | `TestGetContextPinnedVersionDiffAndExcerpt` | 0.04 |
+| 22 | `TestIngestTokenAndHooksTelemetryAdapter` | 0.07 |
+| 23 | `TestLeaseIdempotencyEvidenceAndReplay` | 0.06 |
+| 24 | `TestHeartbeatCapsAtMaxExpires` | 0.05 |
+| 25 | `TestSweeperExpiresLeaseAndFencesNextAttempt` | 1.26 |
+| 26 | `TestFailRetriesMechanicalSameSessionAndAvoidsAfterApproach` | 0.15 |
+| 27 | `TestReleaseDoesNotCountAsFailureAndFailsAfterTooMany` | 0.11 |
+| 28 | `TestExternalVerificationFlow` | 0.21 |
+| 29 | `TestMCPToolsetAndFullWorkflow` | 0.22 |
+| 30 | `TestMCPRejectsMissingAndAdminTokens` | 0.02 |
+| 31 | `TestSchedulerPrefersHotLowDeltaThenLeaseLimit` | 0.07 |
+| 32 | `TestSchedulerLocalityGateFallsBackToPriority` | 0.07 |
+| 33 | `TestSchedulerLongPollWakesOnTaskCreation` | 0.35 |
+| 34 | `TestSchedulerWaitTimeoutReturnsNoTask` | 1.05 |
+| 35 | `TestSchedulerSerializesWriteScopesAndReleasesLocks` | 0.12 |
+| 36 | `TestSchedulerMustRefreshOutdatedVersionAndInvalidatesOnCompletion` | 0.08 |
+| 37 | `TestIsolatesSessionTokensAndEnforcesArtifactACLs` | 0.08 |
+| 38 | `TestManifestSourceRestrictionsAndRevisionChecks` | 0.07 |
+| 39 | `TestCloseSessionBlocksActiveLeaseAndRevokesOnRequest` | 0.10 |
+| 40 | `TestSessionBudgetExhausted` | 0.07 |
+| 41 | `TestDependenciesBlockUnblockAndRejectCycles` | 0.09 |
+| 42 | `TestStandaloneMCPHandlerAndSessionServer` | 0.16 |
+| 43 | `TestDeriveArtifactRef` | 0.00 |
+| 44 | `TestHookAndToolClassification` | 0.00 |
 
 ## Пакеты
 
@@ -62,7 +65,7 @@
 
 ## Демо-сценарий: что было в пулах
 
-Workspace: `ws_report_1798468270436213000`
+Workspace: `ws_report_1798468824326493000`
 
 ### Пулы
 
@@ -107,7 +110,7 @@ Workspace: `ws_report_1798468270436213000`
 - `tokens`: uncached_input=5100, cache_read=85200, cache_write=2400, output=6500
 - `tokens_per_verified_task`: 24800
 - `by_assurance`: evidence: 3 задач, $0.04302/task, external: 1 задач, $0.0183/task
-- `fairness_groups`: data: 1 задач, p95 wait 0.003s, platform: 3 задач, p95 wait 0.023s
+- `fairness_groups`: data: 1 задач, p95 wait 0.004s, platform: 3 задач, p95 wait 0.023s
 - `stale_context_incidents`: 0, `conflict_incidents`: 0 (MVP-заглушки контракта)
 
 ## Графики

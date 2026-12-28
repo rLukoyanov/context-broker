@@ -114,6 +114,7 @@ type ExternalTaskInput struct {
 	Verification       *VerificationPolicy `json:"verification"`
 	MaxFailures        *int                `json:"max_failures"`
 	Metadata           map[string]any      `json:"metadata"`
+	AutoProfile        *bool               `json:"auto_profile,omitempty"`
 }
 
 // ExternalTaskBatchInput is the body of the batch HTTP adapter endpoint.
@@ -138,6 +139,7 @@ type TaskCreateInput struct {
 	Verification       *VerificationPolicy `json:"verification"`
 	MaxFailures        *int                `json:"max_failures"`
 	Metadata           map[string]any      `json:"metadata"`
+	AutoProfile        *bool               `json:"auto_profile,omitempty"`
 }
 
 type TaskPatchInput struct {
@@ -367,4 +369,37 @@ type FailTaskArgs struct {
 type ReleaseTaskArgs struct {
 	LeaseID string `json:"lease_id"`
 	ReleaseTaskInput
+}
+
+// CodeGraphBuildInput is the body of POST /v1/code-graph/build.
+type CodeGraphBuildInput struct {
+	Root       string `json:"root"`
+	RepoRef    string `json:"repo_ref"`
+	IncludeGit *bool  `json:"include_git,omitempty"`
+	MaxCommits *int   `json:"max_commits,omitempty"`
+}
+
+// CodeEdgeInput is one manually/externally supplied graph edge. It is used by
+// LSP/SCIP/tree-sitter importers and can also be written by admins.
+type CodeEdgeInput struct {
+	FromRef    string         `json:"from_ref"`
+	ToRef      string         `json:"to_ref"`
+	Kind       string         `json:"kind"`
+	Weight     *float64       `json:"weight,omitempty"`
+	Confidence *float64       `json:"confidence,omitempty"`
+	Evidence   map[string]any `json:"evidence,omitempty"`
+}
+
+// CodeEdgeBatchInput is the body of POST /v1/code-graph/edges.
+type CodeEdgeBatchInput struct {
+	Edges []CodeEdgeInput `json:"edges"`
+}
+
+// TaskProfileInput is the body of POST /v1/tasks/{taskId}/profile.
+type TaskProfileInput struct {
+	Apply         bool     `json:"apply"`
+	SeedRefs      []string `json:"seed_refs,omitempty"`
+	MaxNeeds      *int     `json:"max_needs,omitempty"`
+	MinConfidence *float64 `json:"min_confidence,omitempty"`
+	MaxDepth      *int     `json:"max_depth,omitempty"`
 }
