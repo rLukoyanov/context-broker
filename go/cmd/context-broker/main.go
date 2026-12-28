@@ -44,6 +44,7 @@ func main() {
 
 	notifier := notify.New()
 	svc := service.New(pool, cfg, notifier)
+	defer svc.Close()
 
 	// Optional pull adapters (CB_ADAPTERS_FILE / CB_ADAPTERS_JSON). Push
 	// adapters are HTTP endpoints and need no configuration.

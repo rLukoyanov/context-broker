@@ -45,6 +45,7 @@ func main() {
 	defer pool.Close()
 	must("migrate", db.Migrate(ctx, pool))
 	svc := service.New(pool, cfg, nil)
+	defer svc.Close()
 	server := httptest.NewServer((&httpapi.App{Svc: svc, Cfg: cfg}).Handler())
 	defer server.Close()
 	api := &client{base: server.URL, token: cfg.AdminToken, ctx: ctx}

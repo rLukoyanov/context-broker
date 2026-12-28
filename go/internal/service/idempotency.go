@@ -81,15 +81,25 @@ func payloadHash(v any) string {
 }
 
 // RunIdempotent executes fn at most once per (workspace, scope, route, key)
-// while the stored response is unexpired. A separate pooled connection holds
-// a session-level advisory lock keyed by the request so concurrent retries
-// serialize around the first execution. Reusing a key with a different
-// payload hash returns IDEMPOTENCY_CONFLICT.
+// while the stored response is unexpired. A connection from the dedicated
+// idempotency lock pool holds a session-level advisory lock keyed by the
+// request so concurrent retries serialize around the first execution.
+//
+// The lock connection must not come from the main DB pool: fn() itself needs
+// pool connections for its transactions, and with >= MaxConns concurrent
+// idempotent requests every pooled connection could be held by a lock waiter
+// while all lock holders wait for a transaction connection. The separate lock
+// pool breaks that circular wait. Reusing a key with a different payload hash
+// returns IDEMPOTENCY_CONFLICT.
 func (s *Service) RunIdempotent(ctx context.Context, args idemArgs, fn func() (int, map[string]any, error)) (int, map[string]any, error) {
 	if args.Key == "" {
 		return fn()
 	}
-	lockConn, err := s.DB.Acquire(ctx)
+	lockPool, err := s.idempotencyPool()
+	if err != nil {
+		return 0, nil, err
+	}
+	lockConn, err := lockPool.Acquire(ctx)
 	if err != nil {
 		return 0, nil, err
 	}

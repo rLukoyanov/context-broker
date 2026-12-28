@@ -84,6 +84,7 @@ func main() {
 		}
 	}
 	svc := service.New(pool, cfg, nil)
+	defer svc.Close()
 	app := &httpapi.App{Svc: svc, Cfg: cfg}
 
 	switch transport {
