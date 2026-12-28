@@ -863,12 +863,10 @@ http://127.0.0.1:8787/dashboard
 ```
 
 Что показывает:
-- **KPI-карточки:** `verified_tasks`, `CVT` (`cost_per_verified_task_usd`), `total_cost_usd`, `pass_rate`, `rework_rate`, `p95_wait_seconds`, `tokens_per_verified_task`; окно времени (1 ч / 6 ч / 24 ч / 7 д / 30 д) и фильтр по пулу.
-- **Токены модели:** горизонтальные бары по `uncached_input`, `cache_read`, `cache_write`, `output` + `stale_context_incidents` / `conflict_incidents`.
-- **Assurance / fairness:** таблицы `by_assurance` и `fairness_groups` из `/v1/metrics/summary`.
-- **Экономия токенов:** блок `context vs baseline` из `/v1/metrics/savings`: сэкономленные токены/задачу и в процентах, оценка total на context-задачи, экономия CVT и пояснение, если baseline-данных за окно нет.
-- **Эксперимент:** группы `context` / `baseline` / `shadow` из `/v1/metrics/experiments`: сессии, verified, CVT, pass, rework, p95 wait, shadow agreement и recommended/selected done.
-- **Задачи и пулы:** распределение последних 100 задач по статусам, таблица последних задач, список пулов и их лимиты.
+- **Hero-показатель «Сэкономлено токенов»:** только итоговое число из `/v1/metrics/savings` (`saved.estimated_total_tokens`) за выбранное окно, без таблиц сравнения; при недостатке данных — `—` и нейтральное пояснение, при отрицательной экономии фон меняется на красный.
+- **Токены модели:** горизонтальные бары по `uncached_input`, `cache_read`, `cache_write`, `output`, всего токенов и токенов на задачу.
+- **Последние задачи и пулы:** распределение последних 100 задач по статусам, таблица последних задач, список пулов и их лимиты.
+- **Управление:** admin-токен, окно (1 ч / 6 ч / 24 ч / 7 д / 30 д), фильтр по пулу; тёмная боковая панель и крупный hero-блок с числом сэкономленных токенов.
 
 Безопасность: страница отдаётся с `Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`. Dashboard ничего не мутирует (только GET-запросы к API). Для доступа к API всё равно нужен admin-токен; для внешнего контура ставьте TLS/прокси.
 
@@ -965,7 +963,7 @@ curl -H "Authorization: Bearer $CB_ADMIN_TOKEN" \
 - **Формула:** `tokens_per_task = baseline.tokens_per_verified_task − context.tokens_per_verified_task`; `total_tokens` — сумма `uncached_input + cache_read + cache_write + output` по usage-records verified-задач. Отрицательное значение означает, что context-политика потратила больше baseline (не скрывается и подсвечивается красным в UI).
 - **Оценка total:** `saved_per_task × context.verified_tasks` — «сколько бы стоила та же выполненная context-работа на baseline»; это оценка по средним, а не парное сравнение одних и тех же задач.
 - **Недостаточно данных:** `available=false`, `reason_codes` содержит `NO_CONTEXT_DATA` и/или `NO_BASELINE_DATA`, а все поля `saved` равны `null` (никаких фиктивных нулей). Context/baseline группы при этом всё равно возвращаются.
-- **Где смотреть:** блок «Экономия токенов: context vs baseline» в дашборде (`/dashboard`, раздел 2.16), сырой JSON — `/v1/metrics/savings`; также сводные отчёты/графики в `results/charts/comparison.md`, `eval/results/` и `pilot/results/`.
+- **Где смотреть:** hero-показатель «Сэкономлено токенов» в дашборде (`/dashboard`, раздел 2.16; отображается только итоговое число без сравнения), сырой JSON — `/v1/metrics/savings`; также сводные отчёты/графики в `results/charts/comparison.md`, `eval/results/` и `pilot/results/`.
 
 ---
 
