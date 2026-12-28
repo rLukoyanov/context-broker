@@ -20,6 +20,7 @@ import (
 	"github.com/context-broker/context-broker/internal/adapters"
 	"github.com/context-broker/context-broker/internal/apperr"
 	"github.com/context-broker/context-broker/internal/config"
+	"github.com/context-broker/context-broker/internal/dashboard"
 	"github.com/context-broker/context-broker/internal/service"
 )
 
@@ -223,6 +224,8 @@ func (a *App) Handler() http.Handler {
 
 func (a *App) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /health", a.handleHealth)
+	mux.Handle("GET /dashboard", dashboard.Handler())
+	mux.Handle("GET /dashboard/{$}", dashboard.Handler())
 	a.registerMCP(mux)
 	a.registerPoolRoutes(mux)
 	a.registerTaskRoutes(mux)
@@ -230,7 +233,9 @@ func (a *App) registerRoutes(mux *http.ServeMux) {
 	a.registerAdapterRoutes(mux)
 	a.registerHookRoutes(mux)
 	a.registerCodeGraphRoutes(mux)
+	a.registerBatchPlannerRoutes(mux)
 	a.registerSessionRoutes(mux)
+	a.registerHandoffRoutes(mux)
 	a.registerLeaseRoutes(mux)
 	a.registerDecisionAndMetricRoutes(mux)
 }
