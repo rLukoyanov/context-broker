@@ -404,3 +404,25 @@ type TaskProfileInput struct {
 	MinConfidence *float64 `json:"min_confidence,omitempty"`
 	MaxDepth      *int     `json:"max_depth,omitempty"`
 }
+
+// BatchPlanInput is the body of POST /v1/batch-planner/plan.
+type BatchPlanInput struct {
+	PoolIDs     []string `json:"pool_ids,omitempty"`
+	SessionIDs  []string `json:"session_ids,omitempty"`
+	MaxSessions *int     `json:"max_sessions,omitempty"`
+	MaxTasks    *int     `json:"max_tasks,omitempty"`
+}
+
+// HandoffInput is the body of POST /v1/sessions/{sessionId}/handoff.
+// Defaults: retire_source=true, create_session=true, carry_manifest=false.
+type HandoffInput struct {
+	Reason               string   `json:"reason"`
+	Notes                string   `json:"notes,omitempty"`
+	EvidenceRefs         []string `json:"evidence_refs,omitempty"`
+	RetireSource         *bool    `json:"retire_source,omitempty"`
+	RevokeLeases         bool     `json:"revoke_leases,omitempty"`
+	CreateSession        *bool    `json:"create_session,omitempty"`
+	CarryManifest        bool     `json:"carry_manifest,omitempty"`
+	ContextWindowTokens  *int     `json:"context_window_tokens,omitempty"`
+	ReservedOutputTokens *int     `json:"reserved_output_tokens,omitempty"`
+}

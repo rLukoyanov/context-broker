@@ -160,7 +160,7 @@ func sortCandidates(a, b *evaluatedCandidate) bool {
 // computes per-task context deltas, applies the locality gate and scores them.
 // Hard errors (closed session, lease limit, forbidden pool) are returned as
 // errors; soft reasons (no tasks, quota reached, missing evidence) are no_task.
-func (s *Service) evaluate(ctx context.Context, q DBTX, session *domain.SessionRow, requestedPoolIDsInput []string, now time.Time) (*evaluation, error) {
+func (s *Service) evaluate(ctx context.Context, q DBTX, session *domain.SessionRow, requestedPoolIDsInput []string, now time.Time, planning bool) (*evaluation, error) {
 	workspaceID := session.WorkspaceID
 	sessionID := session.ID
 	if session.Status != "active" {
@@ -263,7 +263,7 @@ func (s *Service) evaluate(ctx context.Context, q DBTX, session *domain.SessionR
 			limitBlocked = append(limitBlocked, p)
 		}
 	}
-	if len(enabledEligible) > 0 && len(limitBlocked) == len(enabledEligible) && len(activeLeaseIDs) > 0 {
+	if !planning && len(enabledEligible) > 0 && len(limitBlocked) == len(enabledEligible) && len(activeLeaseIDs) > 0 {
 		return nil, apperr.New("LEASE_LIMIT_REACHED", "This session already has the maximum number of active leases", 409, map[string]any{"active_lease_ids": activeLeaseIDs}, false)
 	}
 	if len(enabledEligible) == 0 {
@@ -281,32 +281,34 @@ func (s *Service) evaluate(ctx context.Context, q DBTX, session *domain.SessionR
 	for _, p := range enabledEligible {
 		eligiblePoolIDs = append(eligiblePoolIDs, p.ID)
 	}
-	poolActiveRows, err := q.Query(ctx, `SELECT t.pool_id, COUNT(*)::int
-		FROM leases l JOIN tasks t ON t.id = l.task_id
-		WHERE l.workspace_id = $1 AND l.status = 'active' AND t.pool_id = ANY($2::text[])
-		GROUP BY t.pool_id`, workspaceID, eligiblePoolIDs)
-	if err != nil {
-		return nil, err
-	}
 	poolActive := map[string]int{}
-	for poolActiveRows.Next() {
-		var poolID string
-		var count int
-		if err := poolActiveRows.Scan(&poolID, &count); err != nil {
-			poolActiveRows.Close()
+	if !planning {
+		poolActiveRows, err := q.Query(ctx, `SELECT t.pool_id, COUNT(*)::int
+			FROM leases l JOIN tasks t ON t.id = l.task_id
+			WHERE l.workspace_id = $1 AND l.status = 'active' AND t.pool_id = ANY($2::text[])
+			GROUP BY t.pool_id`, workspaceID, eligiblePoolIDs)
+		if err != nil {
 			return nil, err
 		}
-		poolActive[poolID] = count
-	}
-	err = poolActiveRows.Err()
-	poolActiveRows.Close()
-	if err != nil {
-		return nil, err
+		for poolActiveRows.Next() {
+			var poolID string
+			var count int
+			if err := poolActiveRows.Scan(&poolID, &count); err != nil {
+				poolActiveRows.Close()
+				return nil, err
+			}
+			poolActive[poolID] = count
+		}
+		err = poolActiveRows.Err()
+		poolActiveRows.Close()
+		if err != nil {
+			return nil, err
+		}
 	}
 	var capacityPools []*domain.PoolRow
 	capacityByID := map[string]*domain.PoolRow{}
 	for _, p := range enabledEligible {
-		if sessionActiveByPool[p.ID] < p.PerSessionMaxLeases && poolActive[p.ID] < p.MaxActiveLeases {
+		if planning || (sessionActiveByPool[p.ID] < p.PerSessionMaxLeases && poolActive[p.ID] < p.MaxActiveLeases) {
 			capacityPools = append(capacityPools, p)
 			capacityByID[p.ID] = p
 		}
@@ -417,9 +419,18 @@ func (s *Service) evaluate(ctx context.Context, q DBTX, session *domain.SessionR
 		return nil, err
 	}
 
-	lockRows, err := q.Query(ctx, `SELECT rl.lock_key FROM resource_locks rl
+	lockQuery := `SELECT rl.lock_key FROM resource_locks rl
 		JOIN leases l ON l.id = rl.lease_id
-		WHERE l.workspace_id = $1`, workspaceID)
+		WHERE l.workspace_id = $1`
+	lockArgs := []any{workspaceID}
+	if planning {
+		// Prefetch plans for the moment after this session's current lease
+		// releases, so path locks held by the session itself must not hide
+		// follow-up tasks touching the same files.
+		lockQuery += ` AND l.session_id <> $2`
+		lockArgs = append(lockArgs, sessionID)
+	}
+	lockRows, err := q.Query(ctx, lockQuery, lockArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -516,10 +527,29 @@ func (s *Service) evaluate(ctx context.Context, q DBTX, session *domain.SessionR
 			CacheReadPerMillionUSD: s.Cfg.Pricing.CacheReadPerMillionUSD, CacheWritePerMillionUSD: s.Cfg.Pricing.CacheWritePerMillionUSD,
 		},
 	}
+	learned := effectiveLearnedSettings(s.Cfg.LearnedPSuccess)
+	var learnedStats map[psuccessKey]psuccessStat
+	if learned.Mode == "blend" {
+		var err error
+		learnedStats, err = loadPSuccessStats(ctx, q, workspaceID, capacityPoolIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	modelKey := agentModelKey(session.Agent.Provider, session.Agent.Model)
 	cands := make([]*evaluatedCandidate, 0, len(drafts))
 	for _, d := range drafts {
 		useFallback := gateActive || len(manifestRows) == 0 || d.delta.RequiredCount == 0
-		score := domain.ScoreTask(*d.task, *d.pool, d.delta, useFallback, scoreCfg, now)
+		taskScoreCfg := scoreCfg
+		if learned.Mode == "blend" && !useFallback {
+			stat, ok := learnedStats[psuccessKey{PoolID: d.pool.ID, Model: modelKey, Bucket: contextNeedBucket(len(d.task.ContextNeeds))}]
+			if ok && stat.Trials >= learned.MinSamples {
+				taskScoreCfg.LearnedPSuccess = &domain.PSuccessObservation{
+					Successes: stat.Successes, Trials: stat.Trials, PriorStrength: learned.PriorStrength,
+				}
+			}
+		}
+		score := domain.ScoreTask(*d.task, *d.pool, d.delta, useFallback, taskScoreCfg, now)
 		if gateActive {
 			hasGate := false
 			for _, c := range score.ReasonCodes {
@@ -646,7 +676,7 @@ func (s *Service) attemptLease(ctx context.Context, workspaceID, sessionID strin
 			return err
 		}
 		now := s.now()
-		ev, err := s.evaluate(ctx, tx, session, poolIDs, now)
+		ev, err := s.evaluate(ctx, tx, session, poolIDs, now, false)
 		if err != nil {
 			return err
 		}
@@ -846,7 +876,7 @@ func (s *Service) PeekNext(ctx context.Context, auth *Auth, sessionID string, in
 			return err
 		}
 		now := s.now()
-		ev, err := s.evaluate(ctx, tx, session, input.PoolIDs, now)
+		ev, err := s.evaluate(ctx, tx, session, input.PoolIDs, now, false)
 		if err != nil {
 			return err
 		}

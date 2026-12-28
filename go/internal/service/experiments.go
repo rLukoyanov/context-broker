@@ -622,7 +622,7 @@ func (s *Service) GetExperimentStatus(ctx context.Context, workspaceID string) (
 		return nil, err
 	}
 	assignments := map[string]int{
-		"explicit": 0, "auto_treatment": 0, "auto_control": 0, "auto_guardrail": 0,
+		"explicit": 0, "auto_treatment": 0, "auto_control": 0, "auto_guardrail": 0, "handoff": 0,
 	}
 	rows, err := s.DB.Query(ctx, `SELECT assignment_source, COUNT(*) FROM sessions WHERE workspace_id=$1 GROUP BY assignment_source`, workspaceID)
 	if err != nil {

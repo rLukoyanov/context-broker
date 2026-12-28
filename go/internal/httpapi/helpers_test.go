@@ -78,6 +78,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	testCfg.Experiment = experiment
+	testCfg.LearnedPSuccess = config.LearnedPSuccessConfig{Mode: config.LearnedPSuccessBlend, PriorStrength: 4, MinSamples: 10}
 	testSvc = service.New(testPoolDB, testCfg, nil)
 	app := &httpapi.App{Svc: testSvc, Cfg: testCfg}
 	testServer = httptest.NewServer(app.Handler())
@@ -92,7 +93,7 @@ func TestMain(m *testing.M) {
 func resetDB(t *testing.T) {
 	t.Helper()
 	_, err := testPoolDB.Exec(context.Background(), `TRUNCATE TABLE
-		idempotency_keys, usage_records, decisions, verifications, resource_locks, leases,
+		session_handoffs, idempotency_keys, usage_records, decisions, verifications, resource_locks, leases,
 		session_manifest_entries, sessions, task_dependencies, tasks, artifact_versions,
 		artifacts, pools, code_edges RESTART IDENTITY CASCADE`)
 	if err != nil {
