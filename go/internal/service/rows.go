@@ -37,7 +37,7 @@ const artifactVersionCols = `artifact_id, version, size_tokens, content, content
 
 const sessionCols = `id, workspace_id, agent, pool_ids, acl_subjects, context_window_tokens, reserved_output_tokens,
 telemetry_mode, frame, budget_limit_usd, budget_hard_limit, status, manifest_revision, manifest_source, manifest_used_tokens,
-manifest_observed_at, token_hash, revision, created_at, updated_at, closed_at, scheduler_policy`
+manifest_observed_at, token_hash, revision, created_at, updated_at, closed_at, scheduler_policy, assignment_source`
 
 const manifestCols = `session_id, artifact_id, version, state, position, tokens, cache_state, cache_confidence, last_turn, last_read_at`
 
@@ -105,7 +105,7 @@ func scanSession(row pgx.Row) (*domain.SessionRow, error) {
 		&s.ID, &s.WorkspaceID, &s.Agent, &s.PoolIDs, &s.ACLSubjects, &s.ContextWindowTokens, &s.ReservedOutputTokens,
 		&s.TelemetryMode, &s.Frame, &s.BudgetLimitUSD, &s.BudgetHardLimit, &s.Status, &s.ManifestRevision,
 		&s.ManifestSource, &s.ManifestUsedTokens, &s.ManifestObservedAt, &s.TokenHash, &s.Revision,
-		&s.CreatedAt, &s.UpdatedAt, &s.ClosedAt, &s.SchedulerPolicy,
+		&s.CreatedAt, &s.UpdatedAt, &s.ClosedAt, &s.SchedulerPolicy, &s.AssignmentSource,
 	)
 	if err != nil {
 		return nil, err

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"math"
 	"time"
 
@@ -467,4 +469,177 @@ func normalizeExperimentPolicy(policy string) string {
 	default:
 		return "context"
 	}
+}
+
+// experimentBucket maps a session id to a deterministic bucket in [0, 1) so
+// auto-assignment is reproducible and independent of process restarts.
+func experimentBucket(sessionID string) float64 {
+	sum := sha256.Sum256([]byte(sessionID + ":ab-experiment"))
+	return float64(binary.BigEndian.Uint64(sum[:8])) / float64(math.MaxUint64)
+}
+
+func numericValue(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+func safeRatio(treatment, control float64) (ratio float64, display float64) {
+	switch {
+	case control > 0:
+		ratio = treatment / control
+	case treatment > 0:
+		return math.Inf(1), 999
+	default:
+		return 0, 0
+	}
+	if math.IsInf(ratio, 0) || math.IsNaN(ratio) {
+		return ratio, 999
+	}
+	return ratio, math.Round(ratio*1_000_000) / 1_000_000
+}
+
+// EvaluateExperimentGuardrails compares treatment vs control metrics over the
+// configured window and reports whether new auto-assigned sessions may still
+// enter treatment. It is also called before every auto treatment assignment;
+// a breach immediately routes new sessions to the control policy.
+func (s *Service) EvaluateExperimentGuardrails(ctx context.Context, workspaceID string) (map[string]any, error) {
+	exp := s.Cfg.Experiment
+	out := map[string]any{
+		"enabled": exp.Enabled, "control_policy": exp.ControlPolicy, "treatment_policy": exp.TreatmentPolicy,
+		"treatment_share": exp.TreatmentShare, "window_hours": exp.WindowHours,
+	}
+	if !exp.Enabled {
+		out["allowed"] = false
+		out["status"] = "disabled"
+		out["breached"] = []string{}
+		out["checks"] = []any{}
+		return out, nil
+	}
+	now := s.now()
+	from := now.Add(-time.Duration(exp.WindowHours) * time.Hour)
+	summary, err := s.GetExperimentSummary(ctx, workspaceID, map[string]string{
+		"from": from.Format(time.RFC3339Nano), "to": now.Format(time.RFC3339Nano),
+	})
+	if err != nil {
+		return nil, err
+	}
+	groups, _ := summary["groups"].([]experimentGroup)
+	var control, treatment experimentGroup
+	for _, g := range groups {
+		switch g.Policy {
+		case exp.ControlPolicy:
+			control = g
+		case exp.TreatmentPolicy:
+			treatment = g
+		}
+	}
+
+	gr := exp.Guardrails
+	checks := []map[string]any{}
+	breached := []string{}
+	minTasks := gr.MinVerifiedTasks
+	collecting := treatment.VerifiedTasks < minTasks || control.VerifiedTasks < minTasks
+	checks = append(checks, map[string]any{
+		"name": "min_verified_tasks", "passed": !collecting, "threshold": minTasks,
+		"treatment": treatment.VerifiedTasks, "control": control.VerifiedTasks,
+	})
+	status := "collecting"
+	allowed := true
+	if !collecting {
+		status = "ok"
+
+		tCVT, _ := numericValue(treatment.CostPerVerifiedTask)
+		cCVT, _ := numericValue(control.CostPerVerifiedTask)
+		cvtRatio, cvtDisplay := safeRatio(tCVT, cCVT)
+		cvtPass := cvtRatio <= *gr.MaxCVTRatio
+		checks = append(checks, map[string]any{
+			"name": "max_cvt_ratio", "passed": cvtPass, "threshold": *gr.MaxCVTRatio,
+			"value": cvtDisplay, "treatment": domain.RoundUSD(tCVT), "control": domain.RoundUSD(cCVT),
+		})
+		if !cvtPass {
+			breached = append(breached, "max_cvt_ratio")
+		}
+
+		tPass, _ := numericValue(treatment.PassRate)
+		cPass, _ := numericValue(control.PassRate)
+		passDelta := math.Round((tPass-cPass)*10_000) / 10_000
+		passOK := passDelta >= *gr.MinPassRateDelta
+		checks = append(checks, map[string]any{
+			"name": "min_pass_rate_delta", "passed": passOK, "threshold": *gr.MinPassRateDelta,
+			"value": passDelta, "treatment": tPass, "control": cPass,
+		})
+		if !passOK {
+			breached = append(breached, "min_pass_rate_delta")
+		}
+
+		tWait, _ := numericValue(treatment.P95WaitSeconds)
+		cWait, _ := numericValue(control.P95WaitSeconds)
+		waitRatio, waitDisplay := safeRatio(tWait, cWait)
+		waitPass := waitRatio <= *gr.MaxP95WaitRatio
+		checks = append(checks, map[string]any{
+			"name": "max_p95_wait_ratio", "passed": waitPass, "threshold": *gr.MaxP95WaitRatio,
+			"value": waitDisplay, "treatment": tWait, "control": cWait,
+		})
+		if !waitPass {
+			breached = append(breached, "max_p95_wait_ratio")
+		}
+
+		if len(breached) > 0 {
+			status = "guardrail_breached"
+			allowed = false
+		}
+	}
+
+	out["allowed"] = allowed
+	out["status"] = status
+	out["breached"] = breached
+	out["checks"] = checks
+	out["from"] = from.UTC().Format(time.RFC3339Nano)
+	out["to"] = now.UTC().Format(time.RFC3339Nano)
+	groupSummary := func(g experimentGroup) map[string]any {
+		return map[string]any{
+			"verified_tasks": g.VerifiedTasks, "failed_tasks": g.FailedTasks,
+			"cost_per_verified_task_usd": g.CostPerVerifiedTask, "pass_rate": g.PassRate,
+			"p95_wait_seconds": g.P95WaitSeconds,
+		}
+	}
+	out["metrics"] = map[string]any{"control": groupSummary(control), "treatment": groupSummary(treatment)}
+	return out, nil
+}
+
+// GetExperimentStatus returns guardrail state plus how many sessions were
+// created explicitly or by automatic assignment buckets.
+func (s *Service) GetExperimentStatus(ctx context.Context, workspaceID string) (map[string]any, error) {
+	out, err := s.EvaluateExperimentGuardrails(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	assignments := map[string]int{
+		"explicit": 0, "auto_treatment": 0, "auto_control": 0, "auto_guardrail": 0,
+	}
+	rows, err := s.DB.Query(ctx, `SELECT assignment_source, COUNT(*) FROM sessions WHERE workspace_id=$1 GROUP BY assignment_source`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var source string
+		var n int
+		if err := rows.Scan(&source, &n); err != nil {
+			return nil, err
+		}
+		assignments[source] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out["assignments"] = assignments
+	return out, nil
 }
