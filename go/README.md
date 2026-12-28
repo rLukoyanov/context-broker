@@ -188,6 +188,7 @@ blocked ──(все зависимости done)──▶ ready ──next_tas
 | Метод и путь | Доступ | Назначение |
 |---|---|---|
 | `GET /health` | без auth | `SELECT 1`, статус/версия |
+| `GET /dashboard` | без auth (статика; API-запросы требуют admin-токен в браузере) | Read-only веб-дашборд: CVT, pass/rework, wait, токены, эксперименты, задачи, пулы (раздел 2.16) |
 | `POST /v1/pools`, `GET /v1/pools`, `GET /v1/pools/{id}`, `PATCH /v1/pools/{id}` | admin | Пулы; PATCH требует `If-Match` (иначе `428 PRECONDITION_REQUIRED`), при несовпадении `412 REVISION_MISMATCH` |
 | `POST /v1/tasks`, `GET /v1/tasks`, `GET /v1/tasks/{id}`, `PATCH /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` | admin | Задачи; PATCH только для `blocked/ready` и с `If-Match`; фильтры списка `pool_id`, `status`, `capability`, `source`, `external_id`, `limit`, `cursor` |
 | `POST /v1/adapters/http/tasks`, `POST /v1/adapters/http/tasks/batch`, `POST /v1/adapters/http/tasks/cancel`, `GET /v1/adapters` | admin | HTTP push-адаптер задач, отмена внешней задачи, статус настроенных pull-адаптеров (раздел 2.9) |
@@ -711,6 +712,24 @@ curl -X POST http://127.0.0.1:8787/v1/batch-planner/plan \
 
 Ограничения текущей версии: план не резервирует задачи и не интегрирован в `next_task` (нужен отдельный dispatcher/apply-режим); один слот на сессию; эвристика локального поиска, а не точный min-cost flow/CP-SAT; MCP-инструмента для batch planner нет (только admin REST).
 
+### 2.16. Read-only dashboard (`GET /dashboard`)
+
+В бинарник встроена минимальная read-only веб-страница (`internal/dashboard`, один self-contained HTML без CDN и внешних зависимостей). Она не отдаёт admin-токен в HTML: оператор вводит токен в браузере (хранится в `sessionStorage`), после чего страница сама вызывает только GET-эндпоинты.
+
+```text
+http://127.0.0.1:8787/dashboard
+```
+
+Что показывает:
+- **KPI-карточки:** `verified_tasks`, `CVT` (`cost_per_verified_task_usd`), `total_cost_usd`, `pass_rate`, `rework_rate`, `p95_wait_seconds`, `tokens_per_verified_task`; окно времени (1 ч / 6 ч / 24 ч / 7 д / 30 д) и фильтр по пулу.
+- **Токены модели:** горизонтальные бары по `uncached_input`, `cache_read`, `cache_write`, `output` + `stale_context_incidents` / `conflict_incidents`.
+- **Assurance / fairness:** таблицы `by_assurance` и `fairness_groups` из `/v1/metrics/summary`.
+- **Эксперимент:** группы `context` / `baseline` / `shadow` из `/v1/metrics/experiments`: сессии, verified, CVT, pass, rework, p95 wait, shadow agreement и recommended/selected done.
+- **Задачи и пулы:** распределение последних 100 задач по статусам, таблица последних задач, список пулов и их лимиты.
+
+Безопасность: страница отдаётся с `Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`. Dashboard ничего не мутирует (только GET-запросы к API). Для доступа к API всё равно нужен admin-токен; для внешнего контура ставьте TLS/прокси.
+
+
 ---
 
 ## 3. Тесты и результаты
@@ -721,7 +740,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 57 тестов:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 58 тестов:
 
 - `internal/domain/scoring_test.go` (6): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback.
 - `internal/httpapi/scheduler_test.go` (6): hot vs cold + lease limit; locality gate fallback; long-poll с пробуждением; `WAIT_TIMEOUT`; сериализация write scope и освобождение после release; `must_refresh` и инвалидация манифеста после complete.
@@ -732,6 +751,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/httpapi/standalone_mcp_test.go` (1): отдельный `MCPHandler` на `/v1/mcp` и `/mcp` (401 без токена, 403 для admin, 8 инструментов, `peek_next`), а также MCP-сервер, созданный по session-токену для stdio (проверяется через in-memory transport: `tools/list` и `next_task`); отказ для admin/невалидного токена.
 - `internal/batchplanner/batchplanner_test.go` (5): greedy + локальный поиск (свопы, заполнение пустого слота через донора, ineligible-пары), лимиты пулов, конфликты задач, пустой вход.
 - `internal/httpapi/batch_planner_test.go` (2): план сопоставляет hot-задачу сессии с горячим манифестом и холодную — сессии без контекста, ничего не лизует и не пишет решений; учитывает write-scope конфликты, ёмкость пула, фильтр `session_ids`, валидацию и `403` для session-токена.
+- `internal/httpapi/dashboard_test.go` (1): `GET /dashboard` и `/dashboard/` отдают HTML с CSP, без admin-токена в разметке, содержат вызовы read-only метрик/экспериментов; POST не проходит.
 - `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
 - `internal/httpapi/concurrency_test.go` (1): 15 одновременных `next_task` с разными ключами (больше размера основного пула БД) и 12 одновременных запросов с одним ключом — проверка отсутствия взаимной блокировки lock-пула, уникальности lease и корректного replay.
 - `internal/adapters/adapters_test.go` (4): дефолты и валидация конфига pull-адаптеров, загрузка inline/файла, разрешение путей `field_map` (включая индексы массивов), маппинг элемента фида с `defaults`, авто-`external_id` и числовыми ID.
