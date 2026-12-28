@@ -36,6 +36,7 @@ type Config struct {
 	ExpectedOutputTokens int
 	RefreshTokenCap      int
 	Pricing              Pricing
+	Experiment           ExperimentConfig
 }
 
 func Load() (Config, error) {
@@ -76,6 +77,11 @@ func Load() (Config, error) {
 	if cfg.IngestToken != "" && cfg.IngestToken == cfg.AdminToken {
 		return cfg, fmt.Errorf("CB_INGEST_TOKEN must be different from CB_ADMIN_TOKEN")
 	}
+	exp, err := ParseExperiment(os.Getenv("CB_EXPERIMENT_CONFIG"))
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Experiment = exp
 	if cfg.AdminToken == "" {
 		cfg.AdminToken = devAdminToken
 	}

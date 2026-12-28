@@ -260,6 +260,30 @@ func (a *App) registerDecisionAndMetricRoutes(mux *http.ServeMux) {
 		a.writeJSON(w, http.StatusOK, out)
 	}))
 
+	mux.HandleFunc("GET /v1/experiments/status", a.withAuth(true, false, func(w http.ResponseWriter, r *http.Request, auth *serviceAuthT) {
+		out, err := a.Svc.GetExperimentStatus(r.Context(), auth.WorkspaceID)
+		if err != nil {
+			a.writeError(w, r, err)
+			return
+		}
+		a.writeJSON(w, http.StatusOK, out)
+	}))
+
+	mux.HandleFunc("GET /v1/metrics/experiments", a.withAuth(true, false, func(w http.ResponseWriter, r *http.Request, auth *serviceAuthT) {
+		q := r.URL.Query()
+		query := map[string]string{
+			"from":    q.Get("from"),
+			"to":      q.Get("to"),
+			"pool_id": q.Get("pool_id"),
+		}
+		out, err := a.Svc.GetExperimentSummary(r.Context(), auth.WorkspaceID, query)
+		if err != nil {
+			a.writeError(w, r, err)
+			return
+		}
+		a.writeJSON(w, http.StatusOK, out)
+	}))
+
 	mux.HandleFunc("GET /v1/metrics/summary", a.withAuth(true, false, func(w http.ResponseWriter, r *http.Request, auth *serviceAuthT) {
 		q := r.URL.Query()
 		query := map[string]string{

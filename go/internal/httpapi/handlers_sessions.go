@@ -150,9 +150,9 @@ func validateSessionCreate(in domain.SessionCreateInput, fields map[string]json.
 	}
 	if in.SchedulerPolicy != nil {
 		switch *in.SchedulerPolicy {
-		case "context", "baseline", "shadow":
+		case "context", "baseline", "shadow", "auto":
 		default:
-			*issues = append(*issues, issue("scheduler_policy", "scheduler_policy must be context, baseline, or shadow"))
+			*issues = append(*issues, issue("scheduler_policy", "scheduler_policy must be context, baseline, shadow, or auto"))
 		}
 	}
 	validateFrame(in.Frame, "frame", issues)

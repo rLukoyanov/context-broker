@@ -72,6 +72,12 @@ func TestMain(m *testing.M) {
 		ExpectedTurns: 6, ExpectedOutputTokens: 2500, RefreshTokenCap: 400,
 		Pricing: config.Pricing{InputPerMillionUSD: 3, OutputPerMillionUSD: 15, CacheReadPerMillionUSD: 0.3, CacheWritePerMillionUSD: 3.75},
 	}
+	experiment, err := config.ParseExperiment(`{"enabled":true,"control_policy":"baseline","treatment_policy":"context","treatment_share":0.5,"window_hours":24,"guardrails":{"min_verified_tasks":2,"max_cvt_ratio":1.0,"min_pass_rate_delta":-0.05,"max_p95_wait_ratio":1.5}}`)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "test experiment config: %v\n", err)
+		os.Exit(1)
+	}
+	testCfg.Experiment = experiment
 	testSvc = service.New(testPoolDB, testCfg, nil)
 	app := &httpapi.App{Svc: testSvc, Cfg: testCfg}
 	testServer = httptest.NewServer(app.Handler())
