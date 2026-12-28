@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -74,6 +75,10 @@ func (p *HTTPPoller) PollOnce(ctx context.Context) (PollResult, error) {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
+		if p.skipItem(item) {
+			res.Fetched--
+			continue
+		}
 		input, err := p.mapItem(item)
 		if err != nil {
 			res.Failed++
@@ -97,12 +102,19 @@ func (p *HTTPPoller) PollOnce(ctx context.Context) (PollResult, error) {
 }
 
 func (p *HTTPPoller) fetch(ctx context.Context) ([]any, error) {
-	req, err := http.NewRequestWithContext(ctx, p.cfg.Method, p.cfg.URL, nil)
+	var reqBody io.Reader
+	if len(p.cfg.Body) > 0 {
+		reqBody = bytes.NewReader(p.cfg.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, p.cfg.Method, p.cfg.URL, reqBody)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
 	for k, v := range p.cfg.Headers {
 		req.Header.Set(k, v)
+	}
+	if len(p.cfg.Body) > 0 && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if req.Header.Get("Accept") == "" {
 		req.Header.Set("Accept", "application/json")
@@ -146,8 +158,12 @@ func (p *HTTPPoller) mapItem(raw any) (domain.ExternalTaskInput, error) {
 	if !ok {
 		return domain.ExternalTaskInput{}, fmt.Errorf("feed item is not an object")
 	}
-	normalized := make(map[string]any, len(item)+len(p.cfg.Defaults)+4)
-	for k, v := range item {
+	base, err := p.convertItem(raw)
+	if err != nil {
+		return domain.ExternalTaskInput{}, err
+	}
+	normalized := make(map[string]any, len(base)+len(p.cfg.Defaults)+4)
+	for k, v := range base {
 		normalized[k] = v
 	}
 	for k, v := range p.cfg.Defaults {

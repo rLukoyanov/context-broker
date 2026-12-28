@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Context Broker — Dashboard</title>
+<style>
+  :root{
+    --bg:#f4f6fb; --card:#fff; --ink:#172033; --muted:#64708a; --line:#e3e8f1;
+    --blue:#2f6df6; --green:#1f9d6b; --amber:#d98a12; --red:#d9485f; --purple:#7b5be6; --teal:#17879a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;font-size:14px}
+  header{background:#0f172a;color:#fff;padding:18px 28px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
+  header h1{margin:0;font-size:20px;font-weight:700}
+  header .sub{color:#9aa8c7;font-size:12px;margin-top:3px}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .controls input,.controls select{background:#1e293b;color:#fff;border:1px solid #334155;border-radius:8px;padding:8px 10px;font-size:13px}
+  .controls input{width:240px}
+  .controls button{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer}
+  .controls button:hover{filter:brightness(1.08)}
+  .badge{background:#1e293b;border:1px solid #334155;border-radius:999px;padding:4px 10px;font-size:11px;color:#cbd5e1}
+  main{max-width:1400px;margin:0 auto;padding:22px 24px 60px}
+  #status{margin:0 0 14px;min-height:20px;color:var(--muted);font-size:12.5px}
+  #status.error{color:var(--red);font-weight:600}
+  .grid{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:16px}
+  .card{background:var(--card);border-radius:14px;padding:16px 18px;box-shadow:0 1px 4px rgba(15,23,42,.05);border:1px solid #eef1f7}
+  .kpi{border-left:4px solid var(--blue)}
+  .kpi .label{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:700}
+  .kpi .value{font-size:24px;font-weight:800;margin-top:6px;line-height:1.1}
+  .kpi .foot{font-size:11px;color:var(--muted);margin-top:5px}
+  .cols{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin-bottom:16px}
+  .card h2{margin:0 0 12px;font-size:14px;font-weight:700}
+  .card h2 small{color:var(--muted);font-weight:500;font-size:11.5px;margin-left:8px}
+  .bars .row{display:grid;grid-template-columns:150px 1fr 80px;align-items:center;gap:10px;margin:9px 0;font-size:12.5px}
+  .track{height:12px;border-radius:7px;background:#eef1f7;overflow:hidden}
+  .fill{height:100%;border-radius:7px;background:var(--blue)}
+  .num{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+  td{padding:7px 8px;border-bottom:1px solid #f1f4f9;vertical-align:top}
+  tr:last-child td{border-bottom:0}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;background:var(--muted)}
+  .pill.ready{background:var(--blue)} .pill.done{background:var(--green)} .pill.failed{background:var(--red)}
+  .pill.cancelled{background:#7b8794} .pill.leased{background:var(--purple)}
+  .pill.blocked{background:var(--teal)} .pill.verification_pending{background:var(--amber)}
+  .muted{color:var(--muted);font-size:12px}
+  .empty{color:var(--muted);padding:10px 0}
+  .legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;font-size:11.5px;color:var(--muted)}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+  .readonly{font-size:11px;color:var(--muted);margin-top:18px;text-align:center}
+  @media(max-width:1100px){.grid{grid-template-columns:repeat(3,1fr)}.cols{grid-template-columns:1fr}}
+  @media(max-width:640px){.grid{grid-template-columns:repeat(2,1fr)}header{padding:14px 16px}main{padding:16px 12px}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Context Broker — Dashboard</h1>
+    <div class="sub">read-only · CVT · pass rate · wait · cache read/write · experiments</div>
+  </div>
+  <div class="controls">
+    <input id="token" type="password" placeholder="Admin token (cb_adm_...)" autocomplete="off">
+    <select id="range" title="Окно метрик">
+      <option value="1">1 час</option>
+      <option value="6">6 часов</option>
+      <option value="24" selected>24 часа</option>
+      <option value="168">7 дней</option>
+      <option value="720">30 дней</option>
+    </select>
+    <select id="pool" title="Фильтр по пулу"><option value="">Все пулы</option></select>
+    <button id="load">Обновить</button>
+    <span class="badge">GET only</span>
+  </div>
+</header>
+<main>
+  <div id="status">Введите admin-токен и нажмите «Обновить».</div>
+
+  <section class="grid" id="kpis"></section>
+
+  <section class="cols">
+    <div class="card">
+      <h2>Токены модели <small>usage_records по verified-задачам за окно</small></h2>
+      <div class="bars" id="tokenBars"></div>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--purple)"></span>uncached input</span>
+        <span><span class="dot" style="background:var(--green)"></span>cache read</span>
+        <span><span class="dot" style="background:var(--amber)"></span>cache write</span>
+        <span><span class="dot" style="background:var(--blue)"></span>output</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Assurance и fairness <small>из /v1/metrics/summary</small></h2>
+      <div id="assurance"></div>
+      <div id="fairness" style="margin-top:14px"></div>
+    </div>
+  </section>
+
+  <section class="cols">
+    <div class="card">
+      <h2>Эксперимент: context / baseline / shadow <small>из /v1/metrics/experiments</small></h2>
+      <div id="experiments"></div>
+    </div>
+    <div class="card">
+      <h2>Последние задачи <small>до 100 задач</small></h2>
+      <div class="bars" id="taskStatus"></div>
+      <div id="recentTasks" style="margin-top:12px;max-height:260px;overflow:auto"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Пулы <small>из /v1/pools</small></h2>
+    <div id="pools"></div>
+  </section>
+
+  <div class="readonly">Read-only dashboard: страница не меняет состояние и использует только GET-эндпоинты Context Broker. Токен хранится только в sessionStorage браузера.</div>
+</main>
+
+<script>
+(function(){
+  const $ = (id) => document.getElementById(id);
+  const tokenInput = $('token'), poolSelect = $('pool'), rangeSelect = $('range'), statusEl = $('status');
+  const storageKey = 'cb_dashboard_token';
+  try { const saved = sessionStorage.getItem(storageKey); if (saved) tokenInput.value = saved; } catch (e) {}
+
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmtNum = (v, digits=2) => (v == null || Number.isNaN(Number(v))) ? '—' : Number(v).toLocaleString('ru-RU', {maximumFractionDigits: digits});
+  const fmtPct = (v) => (v == null) ? '—' : (Number(v)*100).toFixed(1) + '%';
+  const fmtUsd = (v, digits=5) => (v == null) ? '—' : '$' + Number(v).toFixed(digits);
+  const fmtTime = (v) => v ? new Date(v).toLocaleString('ru-RU') : '—';
+
+  async function api(path) {
+    const res = await fetch(path, { headers: { 'Authorization': 'Bearer ' + tokenInput.value.trim() } });
+    const text = await res.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch (e) { throw new Error('Некорректный JSON от ' + path); }
+    if (!res.ok) {
+      const err = (data.error && (data.error.code + ': ' + data.error.message)) || ('HTTP ' + res.status);
+      throw new Error(err);
+    }
+    return data;
+  }
+
+  let poolsCache = [];
+  function fillPoolSelect(pools, selected) {
+    poolSelect.innerHTML = '<option value="">Все пулы</option>' + pools.map(p =>
+      `<option value="${esc(p.id)}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)} (${esc(p.id)})</option>`).join('');
+  }
+
+  function kpiCard(label, value, foot, color) {
+    return `<div class="card kpi" style="border-left-color:${color}">
+      <div class="label">${esc(label)}</div><div class="value">${esc(value)}</div><div class="foot">${esc(foot || '')}</div></div>`;
+  }
+
+  function renderSummary(m) {
+    const tokens = m.tokens || {};
+    const totalTokens = (tokens.uncached_input||0) + (tokens.cache_read||0) + (tokens.cache_write||0) + (tokens.output||0);
+    const cards = [
+      kpiCard('verified_tasks', fmtNum(m.verified_tasks, 0), 'done-задач в окне', 'var(--green)'),
+      kpiCard('CVT', fmtUsd(m.cost_per_verified_task_usd, 5), 'cost per verified task', 'var(--blue)'),
+      kpiCard('pass_rate', fmtPct(m.pass_rate), 'done / (done+failed)', 'var(--purple)'),
+      kpiCard('rework_rate', fmtPct(m.rework_rate), 'attempts_started > 1', 'var(--amber)'),
+      kpiCard('p95_wait', (m.p95_wait_seconds == null ? '—' : Number(m.p95_wait_seconds).toFixed(3) + 's'), 'lease wait_ms p95', 'var(--teal)'),
+      kpiCard('tokens / task', fmtNum(m.tokens_per_verified_task, 0), 'total cost ' + fmtUsd(m.total_cost_usd, 5), 'var(--red)')
+    ];
+    $('kpis').innerHTML = cards.join('');
+
+    const cats = [
+      { key: 'uncached_input', label: 'uncached input', color: 'var(--purple)' },
+      { key: 'cache_read', label: 'cache read', color: 'var(--green)' },
+      { key: 'cache_write', label: 'cache write', color: 'var(--amber)' },
+      { key: 'output', label: 'output', color: 'var(--blue)' }
+    ];
+    const max = Math.max(1, ...cats.map(c => Number(tokens[c.key] || 0)));
+    $('tokenBars').innerHTML = cats.map(c => {
+      const v = Number(tokens[c.key] || 0);
+      return `<div class="row"><div>${esc(c.label)}</div>
+        <div class="track"><div class="fill" style="width:${(v/max*100).toFixed(1)}%;background:${c.color}"></div></div>
+        <div class="num">${fmtNum(v, 0)}</div></div>`;
+    }).join('') + `<div class="muted" style="margin-top:10px">Всего токенов: <b>${fmtNum(totalTokens,0)}</b> · stale_context_incidents: ${fmtNum(m.stale_context_incidents,0)} · conflict_incidents: ${fmtNum(m.conflict_incidents,0)}</div>`;
+
+    const byAssurance = m.by_assurance || [];
+    $('assurance').innerHTML = `<div class="label muted" style="font-weight:700;text-transform:uppercase;font-size:10.5px;margin-bottom:6px">По уровню верификации</div>` +
+      (byAssurance.length ? `<table><tr><th>assurance</th><th>verified</th><th>CVT</th></tr>` +
+        byAssurance.map(g => `<tr><td>${esc(g.assurance)}</td><td>${fmtNum(g.verified_tasks,0)}</td><td>${fmtUsd(g.cost_per_verified_task_usd,5)}</td></tr>`).join('') + `</table>`
+        : `<div class="empty">Нет verified-задач за окно</div>`);
+    const groups = m.fairness_groups || [];
+    $('fairness').innerHTML = `<div class="muted" style="font-weight:700;text-transform:uppercase;font-size:10.5px;margin-bottom:6px">Fairness groups</div>` +
+      (groups.length ? `<table><tr><th>group</th><th>verified</th><th>p95 wait</th></tr>` +
+        groups.map(g => `<tr><td>${esc(g.fairness_group)}</td><td>${fmtNum(g.verified_tasks,0)}</td><td>${g.p95_wait_seconds == null ? '—' : Number(g.p95_wait_seconds).toFixed(3)+'s'}</td></tr>`).join('') + `</table>`
+        : `<div class="empty">Нет данных</div>`);
+  }
+
+  function renderExperiments(rep) {
+    const groups = rep.groups || [];
+    if (!groups.length) { $('experiments').innerHTML = '<div class="empty">Нет данных эксперимента</div>'; return; }
+    $('experiments').innerHTML = `<table>
+      <tr><th>policy</th><th>sessions</th><th>verified</th><th>CVT</th><th>pass</th><th>rework</th><th>p95 wait</th><th>shadow agreement</th></tr>` +
+      groups.map(g => {
+        const sh = g.shadow || {};
+        const agree = sh.recommendation_decisions ? `${fmtPct(sh.agreement_rate)} (${sh.agreements}/${sh.recommendation_decisions})` : '—';
+        return `<tr><td><b>${esc(g.policy)}</b></td><td>${fmtNum(g.sessions,0)}</td><td>${fmtNum(g.verified_tasks,0)}</td>
+          <td>${fmtUsd(g.cost_per_verified_task_usd,5)}</td><td>${fmtPct(g.pass_rate)}</td><td>${fmtPct(g.rework_rate)}</td>
+          <td>${g.p95_wait_seconds == null ? '—' : Number(g.p95_wait_seconds).toFixed(3)+'s'}</td><td>${agree}</td></tr>`;
+      }).join('') + `</table>
+      <div class="muted" style="margin-top:8px">shadow: recommended done ${fmtNum((groups.find(g=>g.policy==='shadow')||{}).shadow?.recommended_tasks_done,0)} / ${fmtNum((groups.find(g=>g.policy==='shadow')||{}).shadow?.recommended_tasks_total,0)}, selected done ${fmtNum((groups.find(g=>g.policy==='shadow')||{}).shadow?.selected_tasks_done,0)} / ${fmtNum((groups.find(g=>g.policy==='shadow')||{}).shadow?.selected_tasks_total,0)}</div>`;
+  }
+
+  const statusColors = {ready:'var(--blue)', done:'var(--green)', failed:'var(--red)', cancelled:'#7b8794', leased:'var(--purple)', blocked:'var(--teal)', verification_pending:'var(--amber)'};
+  function renderTasks(data, poolName) {
+    const items = data.items || [];
+    const counts = {};
+    for (const t of items) counts[t.status] = (counts[t.status] || 0) + 1;
+    const order = ['blocked','ready','leased','verification_pending','done','failed','cancelled'];
+    const max = Math.max(1, ...order.map(s => counts[s] || 0));
+    $('taskStatus').innerHTML = order.map(s => {
+      const c = counts[s] || 0;
+      return `<div class="row"><div>${esc(s)}</div><div class="track"><div class="fill" style="width:${(c/max*100).toFixed(1)}%;background:${statusColors[s]||'var(--muted)'}"></div></div><div class="num">${c}</div></div>`;
+    }).join('');
+    $('recentTasks').innerHTML = items.length ? `<table><tr><th>task</th><th>pool</th><th>status</th><th>priority</th><th>attempts</th></tr>` +
+      items.slice(0, 40).map(t => `<tr><td title="${esc(t.id)}"><b>${esc(t.title)}</b><div class="muted">${esc(t.id)}</div></td>
+        <td>${esc(poolName[t.pool_id] || t.pool_id)}</td><td><span class="pill ${esc(t.status)}">${esc(t.status)}</span></td>
+        <td>${fmtNum(t.priority,0)}</td><td>${fmtNum(t.attempts_started,0)} / fails ${fmtNum(t.failures,0)}</td></tr>`).join('') + `</table>`
+      : '<div class="empty">Задач нет</div>';
+  }
+
+  function renderPools(pools) {
+    if (!pools.length) { $('pools').innerHTML = '<div class="empty">Пулов нет</div>'; return; }
+    $('pools').innerHTML = `<table><tr><th>name</th><th>id</th><th>enabled</th><th>max active</th><th>per session</th><th>fairness</th><th>capabilities</th></tr>` +
+      pools.map(p => `<tr><td><b>${esc(p.name)}</b></td><td class="muted">${esc(p.id)}</td><td>${p.enabled ? 'yes' : 'no'}</td>
+        <td>${fmtNum(p.max_active_leases,0)}</td><td>${fmtNum(p.per_session_max_leases,0)}</td><td>${esc(p.fairness_group || '—')}</td>
+        <td class="muted">${esc((p.allowed_capabilities || []).join(', ') || '—')}</td></tr>`).join('') + `</table>`;
+  }
+
+  async function refresh() {
+    const token = tokenInput.value.trim();
+    if (!token) { setStatus('Введите admin-токен.', true); return; }
+    try { sessionStorage.setItem(storageKey, token); } catch (e) {}
+    setStatus('Загрузка…');
+    try {
+      const now = new Date();
+      const from = new Date(now.getTime() - Number(rangeSelect.value) * 3600 * 1000);
+      const qs = new URLSearchParams({ from: from.toISOString(), to: now.toISOString() });
+      const poolId = poolSelect.value;
+      if (poolId) { qs.set('pool_id', poolId); poolSelect.dataset.userSelected = '1'; }
+
+      const poolsResp = await api('/v1/pools?limit=100');
+      const pools = poolsResp.items || [];
+      const selectedPool = poolSelect.value || poolId;
+      if (!poolSelect.dataset.loaded || poolId) {
+        fillPoolSelect(pools, selectedPool);
+        poolSelect.dataset.loaded = '1';
+      }
+      poolsCache = pools;
+      const poolName = {}; pools.forEach(p => poolName[p.id] = p.name);
+
+      const [summary, experiments, tasks] = await Promise.all([
+        api('/v1/metrics/summary?' + qs.toString()),
+        api('/v1/metrics/experiments?' + new URLSearchParams({ from: from.toISOString(), to: now.toISOString() }).toString()).catch(e => ({ groups: [], _error: e.message })),
+        api('/v1/tasks?limit=100' + (poolId ? '&pool_id=' + encodeURIComponent(poolId) : ''))
+      ]);
+      renderSummary(summary);
+      renderExperiments(experiments);
+      renderTasks(tasks, poolName);
+      renderPools(pools);
+      setStatus('Обновлено: ' + now.toLocaleString('ru-RU') + ' · окно ' + rangeSelect.value + ' ч' + (poolId ? ' · пул ' + (poolName[poolId] || poolId) : '') + (experiments._error ? ' · experiments: ' + experiments._error : ''));
+    } catch (e) {
+      setStatus(e.message, true);
+    }
+  }
+
+  function setStatus(text, isError) {
+    statusEl.textContent = text;
+    statusEl.className = isError ? 'error' : '';
+  }
+
+  $('load').addEventListener('click', refresh);
+  tokenInput.addEventListener('keydown', e => { if (e.key === 'Enter') refresh(); });
+  rangeSelect.addEventListener('change', refresh);
+  poolSelect.addEventListener('change', refresh);
+  if (tokenInput.value) refresh();
+})();
+</script>
+</body>
+</html>

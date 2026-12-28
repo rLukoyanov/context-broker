@@ -527,10 +527,29 @@ func (s *Service) evaluate(ctx context.Context, q DBTX, session *domain.SessionR
 			CacheReadPerMillionUSD: s.Cfg.Pricing.CacheReadPerMillionUSD, CacheWritePerMillionUSD: s.Cfg.Pricing.CacheWritePerMillionUSD,
 		},
 	}
+	learned := effectiveLearnedSettings(s.Cfg.LearnedPSuccess)
+	var learnedStats map[psuccessKey]psuccessStat
+	if learned.Mode == "blend" {
+		var err error
+		learnedStats, err = loadPSuccessStats(ctx, q, workspaceID, capacityPoolIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	modelKey := agentModelKey(session.Agent.Provider, session.Agent.Model)
 	cands := make([]*evaluatedCandidate, 0, len(drafts))
 	for _, d := range drafts {
 		useFallback := gateActive || len(manifestRows) == 0 || d.delta.RequiredCount == 0
-		score := domain.ScoreTask(*d.task, *d.pool, d.delta, useFallback, scoreCfg, now)
+		taskScoreCfg := scoreCfg
+		if learned.Mode == "blend" && !useFallback {
+			stat, ok := learnedStats[psuccessKey{PoolID: d.pool.ID, Model: modelKey, Bucket: contextNeedBucket(len(d.task.ContextNeeds))}]
+			if ok && stat.Trials >= learned.MinSamples {
+				taskScoreCfg.LearnedPSuccess = &domain.PSuccessObservation{
+					Successes: stat.Successes, Trials: stat.Trials, PriorStrength: learned.PriorStrength,
+				}
+			}
+		}
+		score := domain.ScoreTask(*d.task, *d.pool, d.delta, useFallback, taskScoreCfg, now)
 		if gateActive {
 			hasGate := false
 			for _, c := range score.ReasonCodes {
