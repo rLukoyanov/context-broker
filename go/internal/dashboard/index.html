@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Context Broker — Dashboard</title>
+<link rel="icon" href="data:,">
 <style>
   :root{
     --fog:#e9eef4;
@@ -256,10 +257,10 @@
       const c = counts[s] || 0;
       return `<div class="task-row"><div>${esc(s)}</div><div class="track"><div class="fill" style="width:${(c/max*100).toFixed(1)}%;background:${statusColors[s]||'var(--muted)'}"></div></div><div class="num">${c}</div></div>`;
     }).join('');
-    $('recentTasks').innerHTML = items.length ? `<table><tr><th>Задача</th><th>Пул</th><th>Статус</th><th>Приоритет</th><th>Попытки</th></tr>` +
+    $('recentTasks').innerHTML = items.length ? `<table><tr><th>Задача</th><th>Пул</th><th>Статус</th><th>Приоритет</th></tr>` +
       items.slice(0, 40).map(t => `<tr><td title="${esc(t.id)}"><div class="task-title">${esc(t.title)}</div><div class="task-id">${esc(t.id)}</div></td>
         <td>${esc(poolName[t.pool_id] || t.pool_id)}</td><td><span class="pill ${esc(t.status)}" style="background:${statusColors[t.status]||'#7b8794'}">${esc(t.status)}</span></td>
-        <td>${fmtNum(t.priority, 0)}</td><td>${fmtNum(t.attempts_started, 0)} / fails ${fmtNum(t.failures, 0)}</td></tr>`).join('') + `</table>`
+        <td>${fmtNum(t.priority, 0)}</td></tr>`).join('') + `</table>`
       : '<div class="empty">Задач нет</div>';
   }
 
