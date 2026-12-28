@@ -244,6 +244,7 @@ type SessionRow struct {
 	ManifestUsedTokens   int
 	ManifestObservedAt   *time.Time
 	SchedulerPolicy      string
+	AssignmentSource     string
 	TokenHash            string
 	Revision             int
 	CreatedAt            time.Time
@@ -272,6 +273,7 @@ type SessionView struct {
 	ActiveLeaseIDs       []string        `json:"active_lease_ids"`
 	ManifestRevision     int             `json:"manifest_revision"`
 	SchedulerPolicy      string          `json:"scheduler_policy"`
+	AssignmentSource     string          `json:"assignment_source"`
 	Revision             int             `json:"revision"`
 	CreatedAt            time.Time       `json:"created_at"`
 	UpdatedAt            time.Time       `json:"updated_at"`
@@ -456,6 +458,10 @@ func (s SessionRow) View(spent float64, activeLeaseIDs []string) SessionView {
 	if policy == "" {
 		policy = "context"
 	}
+	assignmentSource := s.AssignmentSource
+	if assignmentSource == "" {
+		assignmentSource = "explicit"
+	}
 	return SessionView{
 		ID: s.ID, WorkspaceID: s.WorkspaceID, Agent: s.Agent,
 		PoolIDs: nonNil(s.PoolIDs), ACLSubjects: nonNil(s.ACLSubjects),
@@ -463,7 +469,8 @@ func (s SessionRow) View(spent float64, activeLeaseIDs []string) SessionView {
 		TelemetryMode: s.TelemetryMode, Frame: frame,
 		Budget: BudgetStatus{LimitUSD: s.BudgetLimitUSD, SpentUSD: round6(spent), HardLimit: s.BudgetHardLimit},
 		Status: s.Status, ActiveLeaseIDs: nonNil(activeLeaseIDs), ManifestRevision: s.ManifestRevision,
-		SchedulerPolicy: policy, Revision: s.Revision, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, ClosedAt: s.ClosedAt,
+		SchedulerPolicy: policy, AssignmentSource: assignmentSource,
+		Revision: s.Revision, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, ClosedAt: s.ClosedAt,
 	}
 }
 

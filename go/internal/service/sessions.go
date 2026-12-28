@@ -129,14 +129,14 @@ func (s *Service) CreateSession(ctx context.Context, workspaceID string, in doma
 	default:
 		return nil, apperr.Validation("invalid telemetry_mode: "+telemetry, nil)
 	}
-	policy := "context"
+	requestedPolicy := "context"
 	if in.SchedulerPolicy != nil && strings.TrimSpace(*in.SchedulerPolicy) != "" {
-		policy = strings.ToLower(strings.TrimSpace(*in.SchedulerPolicy))
+		requestedPolicy = strings.ToLower(strings.TrimSpace(*in.SchedulerPolicy))
 	}
-	switch policy {
-	case "context", "baseline", "shadow":
+	switch requestedPolicy {
+	case "context", "baseline", "shadow", "auto":
 	default:
-		return nil, apperr.Validation("invalid scheduler_policy: "+policy, nil)
+		return nil, apperr.Validation("invalid scheduler_policy: "+requestedPolicy, nil)
 	}
 	poolIDs := normalizeStringSlice(in.PoolIDs)
 	if len(poolIDs) == 0 {
@@ -162,6 +162,30 @@ func (s *Service) CreateSession(ctx context.Context, workspaceID string, in doma
 	now := s.now()
 	id := newID("sess")
 	token := newSessionToken()
+	policy := requestedPolicy
+	assignmentSource := "explicit"
+	if policy == "auto" {
+		exp := s.Cfg.Experiment
+		if !exp.Enabled {
+			return nil, apperr.Validation("scheduler_policy auto requires an enabled experiment (CB_EXPERIMENT_CONFIG)", nil)
+		}
+		if experimentBucket(id) < exp.TreatmentShare {
+			policy = exp.TreatmentPolicy
+			assignmentSource = "auto_treatment"
+			status, err := s.EvaluateExperimentGuardrails(ctx, workspaceID)
+			if err != nil {
+				return nil, err
+			}
+			if allowed, _ := status["allowed"].(bool); !allowed {
+				// Guardrail breach pauses treatment: new auto sessions stay in control.
+				policy = exp.ControlPolicy
+				assignmentSource = "auto_guardrail"
+			}
+		} else {
+			policy = exp.ControlPolicy
+			assignmentSource = "auto_control"
+		}
+	}
 	manifestRevision := 0
 	usedTokens := 0
 	var observedAt *time.Time
@@ -188,12 +212,12 @@ func (s *Service) CreateSession(ctx context.Context, workspaceID string, in doma
 			id, workspace_id, agent, pool_ids, acl_subjects, context_window_tokens, reserved_output_tokens,
 			telemetry_mode, frame, budget_limit_usd, budget_hard_limit, status,
 			manifest_revision, manifest_source, manifest_used_tokens, manifest_observed_at,
-			token_hash, created_at, updated_at, scheduler_policy
-		) VALUES ($1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11,'active',$12,'snapshot',$13,$14,$15,$16,$16,$17)
+			token_hash, created_at, updated_at, scheduler_policy, assignment_source
+		) VALUES ($1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11,'active',$12,'snapshot',$13,$14,$15,$16,$16,$17,$18)
 		RETURNING `+sessionCols,
 			id, workspaceID, string(mustJSON(in.Agent)), string(mustJSON(poolIDs)), string(mustJSON(aclSubjects)),
 			in.ContextWindowTokens, reserved, telemetry, frameRaw, limitUSD, hardLimit,
-			manifestRevision, usedTokens, observedAt, hashToken(token), now, policy)
+			manifestRevision, usedTokens, observedAt, hashToken(token), now, policy, assignmentSource)
 		sess, err := scanSession(row)
 		if err != nil {
 			return err
