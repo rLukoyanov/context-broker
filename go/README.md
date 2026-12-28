@@ -190,6 +190,55 @@ export CB_LEARNED_PSUCCESS_MIN_SAMPLES=10  # минимум исходов в bu
 - `MCP report_usage` принимает `usage`, `artifacts_read`, `compaction`, `context_reset`; источник — `tools` при `telemetry_mode=tools`, иначе `self_report`. Без хотя бы одного из этих полей — `422 VALIDATION_ERROR`.
 - `POST /sessions/{id}/context` (`get_context`): выборка артефакта по `artifact_id` или `ref` с проверкой ACL (пересечение `session.acl_subjects` и `artifact.acl`; иначе `404`, не раскрываем существование). Если версия не указана — берётся версия из самого свежего `active`/`submitted` lease этой сессии (pinned), иначе `current_version`. Режимы: `full`, `excerpt` (поиск `focus`, окно `max_tokens*4` символов), `diff` (унифицированный diff строк с контекстом 2, требуется `since_version`). Без сохранённого контента — `422 CONTENT_UNAVAILABLE`. `max_tokens` ≤ 32000, усечение отражается в `truncated`.
 
+#### 2.4.1. Префетчинг контекста (`GET /v1/sessions/{sessionId}/prefetch`)
+
+Пока у сессии активен текущий lease, агент/харнесс может заранее прогреть контекст для следующей задачи. Эндпоинт возвращает read-only план: какие ready-задачи вероятнее всего будут выданы после завершения текущей и какие артефакты для них нужно прочитать или обновить.
+
+```bash
+curl "http://127.0.0.1:8787/v1/sessions/$SID/prefetch?limit=3" \
+  -H "Authorization: Bearer $SESSION_TOKEN"
+```
+
+```json
+{
+  "generated_at": "2026-12-28T16:45:00Z",
+  "session_id": "sess_a",
+  "scheduler_policy": "context",
+  "manifest_revision": 1,
+  "result": "plan",
+  "upcoming": [
+    {
+      "task_id": "task_hot", "title": "Fix foo tests", "pool_id": "pool_backend",
+      "score": 20.0, "fallback": false,
+      "reason_codes": ["HIGH_VALUE", "AFFINITY_HOT", "LOW_DELTA"],
+      "estimated_new_context_tokens": 0, "estimated_cost_usd": 0,
+      "context_delta": {"already_available": [{"artifact_id": "art_foo", "ref": "repo://shop/foo.go", "version": "v1"}], "...": "..."}
+    },
+    {
+      "task_id": "task_cold", "title": "Billing retry", "pool_id": "pool_backend",
+      "score": 5.42, "fallback": false, "reason_codes": [],
+      "estimated_new_context_tokens": 5000, "estimated_cost_usd": 0.015,
+      "context_delta": {"must_read": [{"artifact_id": "art_bar", "ref": "repo://shop/bar.go", "version": "v1", "tokens": 5000}], "...": "..."}
+    }
+  ],
+  "prefetch": [
+    {
+      "artifact_id": "art_bar", "ref": "repo://shop/bar.go", "version": "v1",
+      "action": "read", "necessity": "must", "tokens": 5000,
+      "reason": "Required context", "for_task_ids": ["task_cold"]
+    }
+  ]
+}
+```
+
+Как работает:
+- Используется тот же evaluation/scoring, что в `next_task` (context delta, locality gate, scoring v0), но в **planning-режиме**: лимит одновременных lease сессии/пула не блокирует план (текущая задача завершится и освободит слот), а path-локи, удерживаемые **этой же** сессией, игнорируются — иначе задача, трогающая тот же файл, что и текущая, никогда не попала бы в префетч. Локи других сессий, budget hard limit, capability и `missing_must` учитываются как обычно.
+- `limit` (1..10, default 3) ограничивает число `upcoming`-задач; `prefetch` — объединение по ним: `must_read` → `action=read, necessity=must`, `should_read` → `read/should`, `must_refresh` → `refresh` с `from_version`/`version` (дубликаты `artifact_id+version+action` склеиваются, `for_task_ids` перечисляет задачи; при конфликте necessity побеждает `must`). Уже доступные артефакты (`already_available`) в префетч не попадают.
+- **Preview only:** lease не создаётся, задачи остаются `ready`, decision log не пишется, `manifest_revision` не меняется. Если подходящих задач нет — `result: "no_task"` с `reason_codes` (`NO_READY_TASKS`, `POOL_QUOTA_REACHED`, ...).
+- Доступ — токен сессии или admin. Закрытая сессия → `409 SESSION_CLOSED`.
+
+Ограничения: это рекомендация, а не резервирование задач/артефактов; prefetch не учитывает будущие изменения манифеста после завершения текущей задачи и не планирует серию дальше `limit` задач.
+
 ### 2.5. Метрики
 
 `GET /v1/metrics/summary?from=&to=&pool_id=&verification_assurance=` (admin):
@@ -230,6 +279,7 @@ export CB_LEARNED_PSUCCESS_MIN_SAMPLES=10  # минимум исходов в bu
 | `POST /v1/sessions/{sessionId}/handoff` | admin или токен этой сессии | Handoff-пакет состояния + (по умолчанию) новая сессия-преемник и закрытие исходной; активные lease блокируют до `revoke_leases=true` (раздел 2.17) |
 | `GET /v1/handoffs/{handoffId}` | admin или токен source/replacement сессии | Сохранённый handoff-пакет (раздел 2.17) |
 | `POST /v1/sessions/{id}/next-task`, `POST /v1/sessions/{id}/peek-next` | владелец/admin | Планировщик (long-poll до 25с) |
+| `GET /v1/sessions/{id}/prefetch` | владелец/admin | Read-only план префетча: следующие задачи и артефакты для чтения/refresh (раздел 2.4.1) |
 | `GET/PUT /v1/sessions/{id}/context-manifest`, `POST /v1/sessions/{id}/context-events`, `POST /v1/sessions/{id}/context` | владелец/admin | Манифест, телеметрия, чтение контекста |
 | `GET /v1/leases/{id}`, `POST /v1/leases/{id}/{heartbeat,complete,fail,release}` | владелец/admin | Lease-операции; session-токен не может трогать чужой lease (`403`) |
 
@@ -875,7 +925,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 67 тестов:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 68 тестов:
 
 - `internal/domain/scoring_test.go` (7): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback; blend эмпирического `p_success` (формула, снижение при плохой истории, игнорирование в fallback).
 - `internal/config/learning_test.go` (1): `ParseLearnedPSuccess` — дефолты, blend, невалидные mode/prior/min_samples.
@@ -890,6 +940,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/httpapi/batch_planner_test.go` (2): план сопоставляет hot-задачу сессии с горячим манифестом и холодную — сессии без контекста, ничего не лизует и не пишет решений; учитывает write-scope конфликты, ёмкость пула, фильтр `session_ids`, валидацию и `403` для session-токена.
 - `internal/httpapi/dashboard_test.go` (1): `GET /dashboard` и `/dashboard/` отдают HTML с CSP, без admin-токена в разметке, содержат вызовы read-only метрик/экспериментов; POST не проходит.
 - `internal/httpapi/handoff_test.go` (3): handoff создаёт replacement-сессию с `assignment_source=handoff`, сохраняет frame/agent/manifest/completed_tasks/budget/notes/evidence, закрывает source и кладёт `ready`-задачу нетронутой; fork с `carry_manifest=true` переносит манифест с `confidence×0.5` и не меняет исходный, пакет-only режим, валидация; активный lease блокирует handoff (`409`), с `revoke_leases=true` lease отзывается, задача возвращается в `ready`, а `create_session=false` не создаёт преемника.
+- `internal/httpapi/prefetch_test.go` (1): prefetch при активном lease и `per_session_max_leases=1` обходит лимит lease и собственный write-lock, отдаёт следующие задачи и объединённый `prefetch` (`read/must`), не меняет задачи/lease/decisions; `limit`, доступ (admin/чужая сессия), `no_task` на пустом пуле, `409` на закрытой сессии.
 - `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
 - `internal/httpapi/concurrency_test.go` (1): 15 одновременных `next_task` с разными ключами (больше размера основного пула БД) и 12 одновременных запросов с одним ключом — проверка отсутствия взаимной блокировки lock-пула, уникальности lease и корректного replay.
 - `internal/adapters/adapters_test.go` (4): дефолты и валидация конфига pull-адаптеров, загрузка inline/файла, разрешение путей `field_map` (включая индексы массивов), маппинг элемента фида с `defaults`, авто-`external_id` и числовыми ID.

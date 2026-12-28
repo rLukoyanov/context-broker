@@ -405,6 +405,20 @@ func (a *App) registerSessionRoutes(mux *http.ServeMux) {
 		a.writeJSON(w, status, body)
 	}))
 
+	mux.HandleFunc("GET /v1/sessions/{sessionId}/prefetch", a.withAuth(false, false, func(w http.ResponseWriter, r *http.Request, auth *serviceAuthT) {
+		limit, err := queryLimitInRange(r, 3, 10)
+		if err != nil {
+			a.writeError(w, r, err)
+			return
+		}
+		out, err := a.Svc.PrefetchSession(r.Context(), auth, r.PathValue("sessionId"), limit)
+		if err != nil {
+			a.writeError(w, r, err)
+			return
+		}
+		a.writeJSON(w, http.StatusOK, out)
+	}))
+
 	mux.HandleFunc("GET /v1/sessions/{sessionId}/context-manifest", a.withAuth(false, false, func(w http.ResponseWriter, r *http.Request, auth *serviceAuthT) {
 		view, err := a.Svc.GetManifest(r.Context(), auth, r.PathValue("sessionId"))
 		if err != nil {
