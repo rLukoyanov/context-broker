@@ -11,7 +11,7 @@ const linearIssuesQuery = `{"query":"query ContextBrokerIssues { issues(first: 5
 
 func supportedAdapterType(t string) bool {
 	switch t {
-	case "http", "github", "jira", "linear", "sentry":
+	case "http", "github", "jira", "linear", "sentry", "openspec":
 		return true
 	}
 	return false
@@ -84,7 +84,7 @@ func (p *HTTPPoller) convertItem(raw any) (map[string]any, error) {
 		return nil, fmt.Errorf("feed item is not an object")
 	}
 	switch p.cfg.Type {
-	case "", "http":
+	case "", "http", "openspec":
 		return item, nil
 	case "github":
 		return convertGitHubIssue(item)

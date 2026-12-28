@@ -19,7 +19,7 @@ import (
 func normalizePullAdapterInput(in domain.PullAdapterInput) (domain.PullAdapterInput, error) {
 	headersProvided := in.Headers != nil
 	cfg := adapters.HTTPConfig{
-		Name: in.Name, Type: in.Type, PoolID: in.PoolID, URL: in.URL, Method: in.Method,
+		Name: in.Name, Type: in.Type, PoolID: in.PoolID, URL: in.URL, Path: in.Path, Method: in.Method,
 		Headers: in.Headers, Body: in.Body, IntervalSeconds: in.IntervalSeconds, TimeoutSeconds: in.TimeoutSeconds,
 		TasksPath: in.TasksPath, Source: in.Source, FieldMap: in.FieldMap, Defaults: in.Defaults, Enabled: in.Enabled,
 	}
@@ -29,7 +29,7 @@ func normalizePullAdapterInput(in domain.PullAdapterInput) (domain.PullAdapterIn
 	}
 	n := normalized.Adapters[0]
 	out := domain.PullAdapterInput{
-		Name: n.Name, Type: n.Type, PoolID: n.PoolID, URL: n.URL, Method: n.Method, Body: n.Body,
+		Name: n.Name, Type: n.Type, PoolID: n.PoolID, URL: n.URL, Path: n.Path, Method: n.Method, Body: n.Body,
 		IntervalSeconds: n.IntervalSeconds, TimeoutSeconds: n.TimeoutSeconds, TasksPath: n.TasksPath,
 		Source: n.Source, FieldMap: n.FieldMap, Defaults: n.Defaults, Enabled: n.Enabled,
 	}

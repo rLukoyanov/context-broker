@@ -15,7 +15,7 @@ import (
 	"github.com/context-broker/context-broker/internal/domain"
 )
 
-const pullAdapterCols = `id, workspace_id, name, type, pool_id, url, method, headers,
+const pullAdapterCols = `id, workspace_id, name, type, pool_id, url, path, method, headers,
 	COALESCE(body, 'null'::jsonb), interval_seconds, timeout_seconds, tasks_path, source,
 	field_map, defaults, enabled, revision, created_at, updated_at`
 
@@ -23,7 +23,7 @@ func scanPullAdapter(row pgx.Row) (*domain.PullAdapterRow, error) {
 	var a domain.PullAdapterRow
 	var headersRaw, bodyRaw, fieldMapRaw, defaultsRaw []byte
 	err := row.Scan(
-		&a.ID, &a.WorkspaceID, &a.Name, &a.Type, &a.PoolID, &a.URL, &a.Method, &headersRaw,
+		&a.ID, &a.WorkspaceID, &a.Name, &a.Type, &a.PoolID, &a.URL, &a.Path, &a.Method, &headersRaw,
 		&bodyRaw, &a.IntervalSeconds, &a.TimeoutSeconds, &a.TasksPath, &a.Source,
 		&fieldMapRaw, &defaultsRaw, &a.Enabled, &a.Revision, &a.CreatedAt, &a.UpdatedAt,
 	)
@@ -69,7 +69,7 @@ func pullAdapterView(a *domain.PullAdapterRow) domain.PullAdapterView {
 	}
 	sort.Strings(headersSet)
 	return domain.PullAdapterView{
-		ID: a.ID, Name: a.Name, Type: a.Type, PoolID: a.PoolID, URL: a.URL, Method: a.Method,
+		ID: a.ID, Name: a.Name, Type: a.Type, PoolID: a.PoolID, URL: a.URL, Path: a.Path, Method: a.Method,
 		HeadersSet: headersSet, Body: a.Body, IntervalSeconds: a.IntervalSeconds, TimeoutSeconds: a.TimeoutSeconds,
 		TasksPath: a.TasksPath, Source: a.Source, FieldMap: a.FieldMap, Defaults: a.Defaults,
 		Enabled: a.Enabled, Revision: a.Revision, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
@@ -164,10 +164,10 @@ func (s *Service) CreatePullAdapter(ctx context.Context, workspaceID string, in 
 		}
 		now := s.now()
 		row := tx.QueryRow(ctx, `INSERT INTO pull_adapters
-			(id, workspace_id, name, type, pool_id, url, method, headers, body, interval_seconds, timeout_seconds, tasks_path, source, field_map, defaults, enabled, revision, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,$13,$14::jsonb,$15::jsonb,$16,1,$17,$17)
+			(id, workspace_id, name, type, pool_id, url, path, method, headers, body, interval_seconds, timeout_seconds, tasks_path, source, field_map, defaults, enabled, revision, created_at, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12,$13,$14,$15::jsonb,$16::jsonb,$17,1,$18,$18)
 			RETURNING `+pullAdapterCols,
-			newID("adp"), workspaceID, in.Name, in.Type, in.PoolID, in.URL, in.Method,
+			newID("adp"), workspaceID, in.Name, in.Type, in.PoolID, in.URL, in.Path, in.Method,
 			string(mustJSON(headers)), bodyParam(in.Body), in.IntervalSeconds, in.TimeoutSeconds,
 			in.TasksPath, in.Source, string(mustJSON(fieldMap)), string(mustJSON(defaults)), enabled, now)
 		created, err := scanPullAdapter(row)
@@ -223,12 +223,12 @@ func (s *Service) UpdatePullAdapter(ctx context.Context, workspaceID, id string,
 		}
 		now := s.now()
 		row := tx.QueryRow(ctx, `UPDATE pull_adapters SET
-			name=$3, type=$4, pool_id=$5, url=$6, method=$7, headers=$8::jsonb,
-			body=$9::jsonb, interval_seconds=$10, timeout_seconds=$11, tasks_path=$12, source=$13,
-			field_map=$14::jsonb, defaults=$15::jsonb, enabled=$16, revision=revision+1, updated_at=$17
+			name=$3, type=$4, pool_id=$5, url=$6, path=$7, method=$8, headers=$9::jsonb,
+			body=$10::jsonb, interval_seconds=$11, timeout_seconds=$12, tasks_path=$13, source=$14,
+			field_map=$15::jsonb, defaults=$16::jsonb, enabled=$17, revision=revision+1, updated_at=$18
 			WHERE workspace_id=$1 AND id=$2
 			RETURNING `+pullAdapterCols,
-			workspaceID, id, in.Name, in.Type, in.PoolID, in.URL, in.Method, string(mustJSON(headers)),
+			workspaceID, id, in.Name, in.Type, in.PoolID, in.URL, in.Path, in.Method, string(mustJSON(headers)),
 			bodyParam(in.Body), in.IntervalSeconds, in.TimeoutSeconds, in.TasksPath, in.Source,
 			string(mustJSON(fieldMap)), string(mustJSON(defaults)), enabled, now)
 		updated, err := scanPullAdapter(row)

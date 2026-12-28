@@ -26,6 +26,7 @@ type Status struct {
 	Type            string     `json:"type"`
 	PoolID          string     `json:"pool_id"`
 	URL             string     `json:"url"`
+	Path            string     `json:"path,omitempty"`
 	Source          string     `json:"source"`
 	Enabled         bool       `json:"enabled"`
 	IntervalSeconds int        `json:"interval_seconds"`
@@ -39,13 +40,18 @@ type Status struct {
 	Failed          int        `json:"failed"`
 }
 
+type managedPoller interface {
+	PollOnce(context.Context) (PollResult, error)
+	Config() HTTPConfig
+}
+
 type managedAdapter struct {
 	key         string
 	id          string
 	workspaceID string
 	managed     bool
 	fingerprint string
-	poller      *HTTPPoller
+	poller      managedPoller
 	status      Status
 	cancel      context.CancelFunc
 }
@@ -71,7 +77,13 @@ func NewManager(svc *service.Service, cfg Config) (*Manager, error) {
 	}
 	m := &Manager{svc: svc, entries: map[string]*managedAdapter{}}
 	for _, ac := range normalized.Adapters {
-		poller, err := NewHTTPPoller(svc, ac)
+		var poller managedPoller
+		var err error
+		if ac.Type == "openspec" {
+			poller, err = NewOpenSpecPollerForWorkspace(svc, ac, svc.Cfg.WorkspaceID)
+		} else {
+			poller, err = NewHTTPPoller(svc, ac)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -80,7 +92,7 @@ func NewManager(svc *service.Service, cfg Config) (*Manager, error) {
 		m.entries[key] = &managedAdapter{
 			key: key, poller: poller,
 			status: Status{
-				Managed: false, Name: ac.Name, Type: ac.Type, PoolID: ac.PoolID, URL: ac.URL, Source: ac.Source,
+				Managed: false, Name: ac.Name, Type: ac.Type, PoolID: ac.PoolID, URL: ac.URL, Path: ac.Path, Source: ac.Source,
 				Enabled: ac.enabled(), IntervalSeconds: ac.IntervalSeconds,
 			},
 		}
@@ -144,7 +156,7 @@ func (m *Manager) Sync(ctx context.Context) error {
 	for _, row := range rows {
 		enabled := row.Enabled
 		cfg := HTTPConfig{
-			Name: row.Name, Type: row.Type, PoolID: row.PoolID, URL: row.URL, Method: row.Method,
+			Name: row.Name, Type: row.Type, PoolID: row.PoolID, URL: row.URL, Path: row.Path, Method: row.Method,
 			Headers: row.Headers, Body: row.Body, IntervalSeconds: row.IntervalSeconds, TimeoutSeconds: row.TimeoutSeconds,
 			TasksPath: row.TasksPath, Source: row.Source, FieldMap: row.FieldMap, Defaults: row.Defaults, Enabled: &enabled,
 		}
@@ -162,7 +174,7 @@ func (m *Manager) Sync(ctx context.Context) error {
 		desired[row.ID] = &managedAdapter{
 			key: row.ID, id: row.ID, workspaceID: row.WorkspaceID, managed: true, fingerprint: fp,
 			status: Status{
-				ID: row.ID, Managed: true, Name: nc.Name, Type: nc.Type, PoolID: nc.PoolID, URL: nc.URL,
+				ID: row.ID, Managed: true, Name: nc.Name, Type: nc.Type, PoolID: nc.PoolID, URL: nc.URL, Path: nc.Path,
 				Source: nc.Source, Enabled: nc.enabled(), IntervalSeconds: nc.IntervalSeconds,
 			},
 		}
@@ -176,7 +188,12 @@ func (m *Manager) Sync(ctx context.Context) error {
 			m.stopEntryLocked(existing)
 			delete(m.entries, row.ID)
 		}
-		poller, err := NewHTTPPollerForWorkspace(m.svc, nc, row.WorkspaceID)
+		var poller managedPoller
+		if nc.Type == "openspec" {
+			poller, err = NewOpenSpecPollerForWorkspace(m.svc, nc, row.WorkspaceID)
+		} else {
+			poller, err = NewHTTPPollerForWorkspace(m.svc, nc, row.WorkspaceID)
+		}
 		if err != nil {
 			m.mu.Unlock()
 			slog.Warn("pull adapter poller init failed", "adapter_id", row.ID, "error", err)

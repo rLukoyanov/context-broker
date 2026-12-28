@@ -240,7 +240,7 @@ func (a *App) registerAdapterRoutes(mux *http.ServeMux) {
 					}
 					statuses = append(statuses, adapters.Status{
 						ID: v.ID, Managed: true, Name: v.Name, Type: v.Type, PoolID: v.PoolID,
-						URL: v.URL, Source: v.Source, Enabled: v.Enabled, IntervalSeconds: v.IntervalSeconds,
+						URL: v.URL, Path: v.Path, Source: v.Source, Enabled: v.Enabled, IntervalSeconds: v.IntervalSeconds,
 					})
 				}
 			}

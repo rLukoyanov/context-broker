@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -290,5 +292,94 @@ func TestManagedPullAdapterLifecycleInManager(t *testing.T) {
 	}
 	if st, out := srvJSON(t, srv, "GET", "/v1/tasks/"+taskID, testAdmin, nil); st != 200 || getStr(out["title"]) != "Feed one" {
 		t.Fatalf("task kept after adapter delete=%d %v", st, out)
+	}
+}
+
+func TestOpenSpecManagedAdapterImportsTasks(t *testing.T) {
+	resetDB(t)
+	api := testAPI{t}
+	pool := api.pool(map[string]any{"allowed_capabilities": []any{"repo:shop", "lang:go"}})
+	poolID := getStr(pool["id"])
+	root := t.TempDir()
+	changeDir := filepath.Join(root, "openspec", "changes", "add-login")
+	if err := os.MkdirAll(changeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(changeDir, "proposal.md"), []byte("# add-login\n\nAdd a login form and validate empty passwords.\n"), 0o644)
+	tasksFile := filepath.Join(changeDir, "tasks.md")
+	_ = os.WriteFile(tasksFile, []byte("## 1. Setup\n- [ ] 1.1 Add login form\n- [x] 1.2 Done already\n- [ ] 1.3 Wire validation\n"), 0o644)
+
+	mgrCtx, cancel := context.WithCancel(context.Background())
+	mgr, err := adapters.NewManager(testSvc, adapters.Config{})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	mgr.Start(mgrCtx)
+	defer func() { cancel(); mgr.Wait() }()
+	app := &httpapi.App{Svc: testSvc, Cfg: testCfg, Adapters: mgr}
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+
+	body := map[string]any{
+		"name": "openspec-login", "type": "openspec", "pool_id": poolID, "path": root,
+		"interval_seconds": 3600,
+		"defaults": map[string]any{
+			"capabilities": []any{"testing"},
+			"verification": map[string]any{"mode": "evidence", "required_evidence": []any{"tests"}},
+		},
+	}
+	st, created := srvJSON(t, srv, "POST", "/v1/adapters/pull", testAdmin, body)
+	if st != 201 || getStr(created["type"]) != "openspec" || getStr(created["source"]) != "openspec" ||
+		getStr(created["path"]) != root || getStr(created["url"]) != "" || getStr(created["method"]) != "GET" {
+		t.Fatalf("create openspec adapter=%d %v", st, created)
+	}
+	id := getStr(created["id"])
+	deadline := time.Now().Add(4 * time.Second)
+	var tasks map[string]any
+	for time.Now().Before(deadline) {
+		st, tasks = srvJSON(t, srv, "GET", "/v1/tasks?source=openspec&limit=20", testAdmin, nil)
+		if st == 200 && len(getSlice(tasks["items"])) >= 2 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	items := getSlice(tasks["items"])
+	if st != 200 || len(items) != 2 {
+		t.Fatalf("openspec tasks=%d %v", st, tasks)
+	}
+	byExternal := map[string]map[string]any{}
+	for _, raw := range items {
+		it := getMap(raw)
+		byExternal[getStr(it["external_id"])] = it
+	}
+	t1, t3 := byExternal["add-login:1.1"], byExternal["add-login:1.3"]
+	if t1 == nil || t3 == nil || getStr(t1["title"]) != "Add login form" || getStr(t3["title"]) != "Wire validation" ||
+		!strings.Contains(getStr(t1["goal"]), "validate empty passwords") ||
+		getStr(getMap(t1["external_metadata"])["openspec_change"]) != "add-login" ||
+		getStr(getMap(t1["external_metadata"])["openspec_task"]) != "1.1" {
+		t.Fatalf("imported openspec tasks=%v", items)
+	}
+	if _, ok := byExternal["add-login:1.2"]; ok {
+		t.Fatalf("checked task was imported: %v", items)
+	}
+
+	// Add a new unchecked task and run the adapter again: idempotent + new item.
+	f, err := os.OpenFile(tasksFile, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("- [ ] 2.1 Add tests for empty password\n")
+	_ = f.Close()
+	st, run := srvJSON(t, srv, "POST", "/v1/adapters/pull/"+id+"/run", testAdmin, nil)
+	if st != 200 || getNum(run["fetched"]) != 3 || getNum(run["created"]) != 1 || getNum(run["unchanged"]) != 2 || getNum(run["failed"]) != 0 {
+		t.Fatalf("openspec run=%d %v", st, run)
+	}
+	st, tasks = srvJSON(t, srv, "GET", "/v1/tasks?source=openspec&limit=20", testAdmin, nil)
+	if st != 200 || len(getSlice(tasks["items"])) != 3 {
+		t.Fatalf("tasks after second run=%d %v", st, tasks)
+	}
+	// Validation: path is required for type=openspec.
+	if bad := api.request("POST", "/v1/adapters/pull", reqOpts{Body: map[string]any{"name": "bad-os", "type": "openspec", "pool_id": poolID}}); bad.Status != 422 {
+		t.Fatalf("missing path validation=%d %v", bad.Status, bad.Body)
 	}
 }

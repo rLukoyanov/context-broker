@@ -12,7 +12,8 @@ type PullAdapterInput struct {
 	Name            string            `json:"name"`
 	Type            string            `json:"type,omitempty"`
 	PoolID          string            `json:"pool_id"`
-	URL             string            `json:"url"`
+	URL             string            `json:"url,omitempty"`
+	Path            string            `json:"path,omitempty"`
 	Method          string            `json:"method,omitempty"`
 	Headers         map[string]string `json:"headers,omitempty"`
 	Body            json.RawMessage   `json:"body,omitempty"`
@@ -34,6 +35,7 @@ type PullAdapterRow struct {
 	Type            string
 	PoolID          string
 	URL             string
+	Path            string
 	Method          string
 	Headers         map[string]string
 	Body            json.RawMessage
@@ -56,7 +58,8 @@ type PullAdapterView struct {
 	Name            string            `json:"name"`
 	Type            string            `json:"type"`
 	PoolID          string            `json:"pool_id"`
-	URL             string            `json:"url"`
+	URL             string            `json:"url,omitempty"`
+	Path            string            `json:"path,omitempty"`
 	Method          string            `json:"method"`
 	HeadersSet      []string          `json:"headers_set"`
 	Body            json.RawMessage   `json:"body,omitempty"`

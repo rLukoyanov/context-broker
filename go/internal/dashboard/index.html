@@ -211,17 +211,19 @@
                 <option value="jira">Jira</option>
                 <option value="linear">Linear</option>
                 <option value="sentry">Sentry</option>
+                <option value="openspec">OpenSpec (локальные tasks.md)</option>
               </select>
             </label>
             <label>Пул<select id="adPool" required><option value="">Выберите пул</option></select></label>
-            <label>URL<input id="adUrl" type="url" required placeholder="https://api.github.com/repos/acme/shop/issues?state=open"></label>
-            <label>Source<input id="adSource" placeholder="авто: github / имя"></label>
-            <label>Путь к задачам<input id="adTasksPath" placeholder="авто по типу"></label>
+            <label id="adUrlField">URL<input id="adUrl" type="url" required placeholder="https://api.github.com/repos/acme/shop/issues?state=open"></label>
+            <label id="adPathField" hidden>Путь к проекту OpenSpec<input id="adPath" placeholder="/path/to/project (где лежит openspec/changes)"></label>
+            <label>Source<input id="adSource" placeholder="авто: openspec / github / имя"></label>
+            <label id="adTasksPathField">Путь к задачам<input id="adTasksPath" placeholder="авто по типу"></label>
             <label>Интервал, сек<input id="adInterval" type="number" min="1" max="86400" value="30"></label>
             <label>Таймаут, сек<input id="adTimeout" type="number" min="1" max="300" value="10"></label>
             <label>Capabilities<input id="adCaps" placeholder="repo:shop, lang:go, testing"></label>
-            <label>Authorization<input id="adAuth" type="password" placeholder="Bearer ... / Basic ... / ключ Linear" autocomplete="off"></label>
-            <label class="wide">Доп. заголовки JSON<textarea id="adHeaders" rows="2" placeholder='{"X-Feed-Key":"secret"}'></textarea></label>
+            <label id="adAuthField">Authorization<input id="adAuth" type="password" placeholder="Bearer ... / Basic ... / ключ Linear" autocomplete="off"></label>
+            <label class="wide" id="adHeadersField">Доп. заголовки JSON<textarea id="adHeaders" rows="2" placeholder='{"X-Feed-Key":"secret"}'></textarea></label>
             <label class="wide">Defaults JSON (опционально)<textarea id="adDefaults" rows="2" placeholder='{"value":1,"auto_profile":true}'></textarea></label>
             <label class="check wide" id="clearHeadersWrap" hidden><input id="adClearHeaders" type="checkbox"> Очистить сохранённые заголовки</label>
           </div>
@@ -389,34 +391,70 @@
       field_map: v.field_map || {}, defaults: v.defaults || {},
       enabled: overrides.enabled !== undefined ? overrides.enabled : v.enabled
     };
+    if (v.path) payload.path = v.path;
     if (v.body !== undefined && v.body !== null) payload.body = v.body;
     return payload;
+  }
+
+  function syncAdapterTypeFields() {
+    const isOpenSpec = $('adType').value === 'openspec';
+    $('adUrlField').hidden = isOpenSpec;
+    $('adPathField').hidden = !isOpenSpec;
+    $('adAuthField').hidden = isOpenSpec;
+    $('adHeadersField').hidden = isOpenSpec;
+    $('adTasksPathField').hidden = isOpenSpec;
+    $('adUrl').required = !isOpenSpec;
+    $('adPath').required = isOpenSpec;
+    if (isOpenSpec) {
+      $('clearHeadersWrap').hidden = true;
+      $('adapterFormNote').className = 'muted';
+      $('adapterFormNote').textContent = 'OpenSpec: импортируются открытые задачи «- [ ]» из openspec/changes/*/tasks.md';
+    } else if (editingAdapter) {
+      const v = editingAdapter.view;
+      const hasHeaders = Array.isArray(v.headers_set) && v.headers_set.length > 0;
+      $('clearHeadersWrap').hidden = !hasHeaders;
+      $('adapterFormNote').className = 'muted';
+      $('adapterFormNote').textContent = hasHeaders
+        ? 'Заголовки не показываются. Оставьте поля пустыми, чтобы сохранить текущие, или отметьте очистку.'
+        : 'Заголовки не заданы.';
+    }
   }
 
   function collectAdapterPayload() {
     const name = $('adName').value.trim();
     const poolId = $('adPool').value;
-    const url = $('adUrl').value.trim();
-    if (!name || !poolId || !url) throw new Error('Заполните название, пул и URL.');
-    const payload = { name, type: $('adType').value, pool_id: poolId, url };
+    const type = $('adType').value;
+    if (!name || !poolId) throw new Error('Заполните название и пул.');
+    const payload = { name, type, pool_id: poolId };
+    if (type === 'openspec') {
+      const path = $('adPath').value.trim();
+      if (!path) throw new Error('Укажите путь к проекту OpenSpec.');
+      payload.path = path;
+    } else {
+      const url = $('adUrl').value.trim();
+      if (!url) throw new Error('Укажите URL.');
+      payload.url = url;
+    }
     const source = $('adSource').value.trim();
     if (source) payload.source = source;
     const tasksPath = $('adTasksPath').value.trim();
-    if (tasksPath) payload.tasks_path = tasksPath;
+    if (tasksPath && type !== 'openspec') payload.tasks_path = tasksPath;
     const interval = Number($('adInterval').value);
     if (interval) payload.interval_seconds = interval;
     const timeout = Number($('adTimeout').value);
     if (timeout) payload.timeout_seconds = timeout;
 
-    const extraHeaders = readJSONObject($('adHeaders').value, 'Доп. заголовки') || {};
-    for (const [k, v] of Object.entries(extraHeaders)) {
-      if (typeof v !== 'string') throw new Error('Доп. заголовки: значения должны быть строками');
+    if (type !== 'openspec') {
+      const extraHeaders = readJSONObject($('adHeaders').value, 'Доп. заголовки') || {};
+      for (const [k, v] of Object.entries(extraHeaders)) {
+        if (typeof v !== 'string') throw new Error('Доп. заголовки: значения должны быть строками');
+      }
+      const headers = { ...extraHeaders };
+      const auth = $('adAuth').value.trim();
+      if (auth) headers.Authorization = auth;
+      if ($('adClearHeaders').checked) payload.headers = {};
+      else if (Object.keys(headers).length > 0) payload.headers = headers;
     }
-    const headers = { ...extraHeaders };
-    const auth = $('adAuth').value.trim();
-    if (auth) headers.Authorization = auth;
-    if ($('adClearHeaders').checked) payload.headers = {};
-    else if (Object.keys(headers).length > 0) payload.headers = headers;
 
     const defaults = readJSONObject($('adDefaults').value, 'Defaults') || {};
     const caps = $('adCaps').value.split(',').map(s => s.trim()).filter(Boolean);
@@ -442,7 +480,8 @@
     fillAdapterPoolSelect(poolsCache, view ? view.pool_id : (poolSelect.value || ''));
     $('adName').value = view ? view.name : '';
     $('adType').value = view ? view.type : 'http';
-    $('adUrl').value = view ? view.url : '';
+    $('adUrl').value = view ? (view.url || '') : '';
+    $('adPath').value = view ? (view.path || '') : '';
     $('adSource').value = view ? view.source : '';
     $('adTasksPath').value = view ? view.tasks_path : '';
     $('adInterval').value = view ? view.interval_seconds : 30;
@@ -460,6 +499,7 @@
     $('adapterFormNote').textContent = view
       ? (hasHeaders ? 'Заголовки не показываются. Оставьте поля пустыми, чтобы сохранить текущие, или отметьте очистку.' : 'Заголовки не заданы.')
       : 'Заголовки не показываются после сохранения.';
+    syncAdapterTypeFields();
   }
 
   function openAdapterForm(view) {
@@ -505,6 +545,8 @@
       const type = v.type || s.type || '';
       const source = v.source || s.source || '';
       const url = v.url || s.url || '';
+      const path = v.path || s.path || '';
+      const target = type === 'openspec' ? 'path: ' + path : url;
       const poolId = v.pool_id || s.pool_id || '';
       const pool = poolsCache.find(p => p.id === poolId);
       const enabled = view ? !!v.enabled : !!s.enabled;
@@ -524,7 +566,7 @@
         </div>`;
       }
       return `<tr>
-        <td><div class="adapter-name">${esc(name)}</div><div class="adapter-meta">${esc(type)}; source: ${esc(source)}</div><div class="adapter-meta">${esc(url)}</div></td>
+        <td><div class="adapter-name">${esc(name)}</div><div class="adapter-meta">${esc(type)}; source: ${esc(source)}</div><div class="adapter-meta">${esc(target)}</div></td>
         <td>${esc(pool ? pool.name : (poolId || '—'))}</td>
         <td>${state}</td>
         <td><div>${esc(runAt)}</div><div class="adapter-meta">${esc(stats)}</div>${hasError ? `<div class="adapter-error">${esc(s.last_error)}</div>` : ''}</td>
@@ -582,6 +624,7 @@
     statusEl.className = isError ? 'status error' : 'status';
   }
 
+  $('adType').addEventListener('change', syncAdapterTypeFields);
   $('toggleAdapterForm').addEventListener('click', () => openAdapterForm(null));
   $('cancelAdapterEdit').addEventListener('click', closeAdapterForm);
   $('adapterForm').addEventListener('submit', async (e) => {
