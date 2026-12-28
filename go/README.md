@@ -271,6 +271,8 @@ curl "http://127.0.0.1:8787/v1/sessions/$SID/prefetch?limit=3" \
 | `POST /v1/sessions`, `GET /v1/sessions/{id}`, `PATCH /v1/sessions/{id}`, `POST /v1/sessions/{id}/close` | admin (GET — владелец/admin) | Сессии; `scheduler_policy` (`context`/`baseline`/`shadow`/`auto`) и `assignment_source` фиксируются при создании; `frame` нельзя менять после первого lease (`409 FRAME_LOCKED`); `close` поддерживает `revoke_leases` |
 | `POST /v1/tasks/{id}/verifications` | admin | `passed`/`failed` для `verification_pending` |
 | `GET /v1/decisions/{id}`, `GET /v1/sessions/{id}/decisions` | владелец/admin | Decision log; содержит `policy_mode` и (в shadow) `recommendation` |
+| `GET /v1/audit-log` | admin | Аудит успешных admin-мутаций (POST/PUT/PATCH/DELETE): action, path, status, request_id, actor; фильтры `action`, `actor_type`, cursor (раздел 2.6.1) |
+| `POST /v1/maintenance/retention` | admin | Retention: `dry_run`/удаление старых `decisions`, `usage_records`, `audit_log` и истёкших `idempotency_keys` (раздел 2.6.1) |
 | `GET /v1/metrics/summary` | admin | Сводка метрик |
 | `GET /v1/metrics/experiments` | admin | Сравнение групп `context` / `baseline` / `shadow`: CVT, pass/rework rate, токены, wait, решения и agreement рекомендаций (раздел 2.13) |
 | `GET /v1/metrics/p-success-model` | admin | Bucket-статистика эмпирической модели p_success (pool × model × context bucket): successes/trials/eligible и настройки blend (раздел 2.3.1) |
@@ -282,6 +284,21 @@ curl "http://127.0.0.1:8787/v1/sessions/$SID/prefetch?limit=3" \
 | `GET /v1/sessions/{id}/prefetch` | владелец/admin | Read-only план префетча: следующие задачи и артефакты для чтения/refresh (раздел 2.4.1) |
 | `GET/PUT /v1/sessions/{id}/context-manifest`, `POST /v1/sessions/{id}/context-events`, `POST /v1/sessions/{id}/context` | владелец/admin | Манифест, телеметрия, чтение контекста |
 | `GET /v1/leases/{id}`, `POST /v1/leases/{id}/{heartbeat,complete,fail,release}` | владелец/admin | Lease-операции; session-токен не может трогать чужой lease (`403`) |
+
+#### 2.6.1. Аудит действий администратора и retention (FR-69)
+
+**Audit log.** Auth-middleware автоматически пишет в таблицу `audit_log` (миграция `0007_audit_log.sql`) каждую **успешную** (2xx/3xx) admin-мутацию: `POST`/`PUT`/`PATCH`/`DELETE` по REST (кроме MCP-транспорта и `GET`/`HEAD`). Тело запроса и query-параметры не сохраняются — только `method`, `path`, шаблон маршрута `action` (например `POST /v1/pools`), `status`, `request_id` (`X-Request-Id`), `actor_type=admin`, `actor_session_id=null`, `created_at`. Ошибки валидации/авторизации и session/ingest-мутации в audit log не попадают; MCP-вызовы с session-токеном не логируются. Запись выполняется после ответа handler'а с таймаутом 2 с; ошибка записи логируется, но не ломает ответ.
+
+```bash
+curl "http://127.0.0.1:8787/v1/audit-log?limit=50&action=POST%20%2Fv1%2Fpools&actor_type=admin" \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN"
+```
+
+Ответ: `{"items":[{"id":"audit_...","actor_type":"admin","actor_session_id":null,"method":"POST","path":"/v1/pools","action":"POST /v1/pools","status":201,"request_id":"...","created_at":"..."}],"next_cursor":null}`. `limit` 1..100 (default 50), `action`/`actor_type` — точные фильтры, `cursor` — пагинация newest-first.
+
+**Retention.** `POST /v1/maintenance/retention` (admin) чистит устаревшие данные только в своём workspace. Тело: `decisions_older_than_days`, `usage_older_than_days`, `audit_older_than_days` (каждое опционально, 1..3650; `null`/отсутствует — не трогать), `purge_expired_idempotency_keys` (default `true` — удаляет ключи с `expires_at < now()`), `dry_run` (default `false` — только посчитать). Возвращает `{"dry_run":false,"deleted":{"decisions":N,"usage_records":N,"audit_log":N,"idempotency_keys":N},"executed_at":"..."}`. Удаление идёт одной транзакцией; dry-run не меняет данные. Сам вызов retention тоже попадает в audit log (как admin-мутация).
+
+Ограничения: отдельного планировщика retention нет — запускается внешним cron/вызовом; аудит не различает конкретного admin-пользователя (один `CB_ADMIN_TOKEN`), SSO/identity и хэширование IP не реализованы; аудит не пишет тела запросов и не покрывает session-мутации.
 
 ### 2.7. MCP (Streamable HTTP, `/v1/mcp`)
 
@@ -925,7 +942,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 68 тестов:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 70 тестов:
 
 - `internal/domain/scoring_test.go` (7): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback; blend эмпирического `p_success` (формула, снижение при плохой истории, игнорирование в fallback).
 - `internal/config/learning_test.go` (1): `ParseLearnedPSuccess` — дефолты, blend, невалидные mode/prior/min_samples.
@@ -941,6 +958,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/httpapi/dashboard_test.go` (1): `GET /dashboard` и `/dashboard/` отдают HTML с CSP, без admin-токена в разметке, содержат вызовы read-only метрик/экспериментов; POST не проходит.
 - `internal/httpapi/handoff_test.go` (3): handoff создаёт replacement-сессию с `assignment_source=handoff`, сохраняет frame/agent/manifest/completed_tasks/budget/notes/evidence, закрывает source и кладёт `ready`-задачу нетронутой; fork с `carry_manifest=true` переносит манифест с `confidence×0.5` и не меняет исходный, пакет-only режим, валидация; активный lease блокирует handoff (`409`), с `revoke_leases=true` lease отзывается, задача возвращается в `ready`, а `create_session=false` не создаёт преемника.
 - `internal/httpapi/prefetch_test.go` (1): prefetch при активном lease и `per_session_max_leases=1` обходит лимит lease и собственный write-lock, отдаёт следующие задачи и объединённый `prefetch` (`read/must`), не меняет задачи/lease/decisions; `limit`, доступ (admin/чужая сессия), `no_task` на пустом пуле, `409` на закрытой сессии.
+- `internal/httpapi/audit_test.go` (2): audit log пишет успешные admin-мутации (pool/session/task), не пишет GET/ошибки/session next-task, отдаёт курсорную пагинацию, фильтры и `403` для session-токена; retention dry-run не удаляет, реальный прогон удаляет старые decisions/usage/audit и истёкшие idempotency-ключи, сохраняет свежие audit-записи, валидирует дни и права.
 - `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
 - `internal/httpapi/concurrency_test.go` (1): 15 одновременных `next_task` с разными ключами (больше размера основного пула БД) и 12 одновременных запросов с одним ключом — проверка отсутствия взаимной блокировки lock-пула, уникальности lease и корректного replay.
 - `internal/adapters/adapters_test.go` (4): дефолты и валидация конфига pull-адаптеров, загрузка inline/файла, разрешение путей `field_map` (включая индексы массивов), маппинг элемента фида с `defaults`, авто-`external_id` и числовыми ID.
