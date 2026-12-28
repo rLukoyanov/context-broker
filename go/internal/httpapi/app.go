@@ -235,6 +235,7 @@ func (a *App) registerRoutes(mux *http.ServeMux) {
 	a.registerCodeGraphRoutes(mux)
 	a.registerBatchPlannerRoutes(mux)
 	a.registerSessionRoutes(mux)
+	a.registerHandoffRoutes(mux)
 	a.registerLeaseRoutes(mux)
 	a.registerDecisionAndMetricRoutes(mux)
 }

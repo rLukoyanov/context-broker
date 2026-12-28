@@ -1,6 +1,6 @@
 # Context Broker — Go implementation (MVP)
 
-Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач (HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры, раздел 2.9) V1 hooks/gateway адаптер телеметрии с отдельным ingest-токеном (раздел 2.10) граф кода с автопрофилем `context_needs` (раздел 2.11) shadow/baseline политики (раздел 2.12), отчёт эксперимента (2.13) автоматическое A/B-разбиение с guardrail-порогами (2.14) и batch-планировщик (2.15).
+Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач (HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры, раздел 2.9) V1 hooks/gateway адаптер телеметрии с отдельным ingest-токеном (раздел 2.10) граф кода с автопрофилем `context_needs` (раздел 2.11) shadow/baseline политики (раздел 2.12), отчёт эксперимента (2.13) автоматическое A/B-разбиение с guardrail-порогами (2.14), batch-планировщик (2.15), встроенный read-only dashboard (2.16) и handoff/retire с версионируемыми пакетами состояния сессии (2.17).
 
 Go-сервис самодостаточен: для работы нужны только бинарник и PostgreSQL. Node.js/TypeScript в рантайме не используются.
 
@@ -203,6 +203,8 @@ blocked ──(все зависимости done)──▶ ready ──next_tas
 | `GET /v1/metrics/experiments` | admin | Сравнение групп `context` / `baseline` / `shadow`: CVT, pass/rework rate, токены, wait, решения и agreement рекомендаций (раздел 2.13) |
 | `GET /v1/experiments/status` | admin | Состояние A/B-эксперимента: guardrail-проверки, `allowed`, `breached`, метрики control/treatment и счётчики `assignment_source` (раздел 2.14) |
 | `POST /v1/batch-planner/plan` | admin | Глобальный план «следующей волны»: назначение ready-задач сессиям (greedy + локальный поиск), preview без создания lease (раздел 2.15) |
+| `POST /v1/sessions/{sessionId}/handoff` | admin или токен этой сессии | Handoff-пакет состояния + (по умолчанию) новая сессия-преемник и закрытие исходной; активные lease блокируют до `revoke_leases=true` (раздел 2.17) |
+| `GET /v1/handoffs/{handoffId}` | admin или токен source/replacement сессии | Сохранённый handoff-пакет (раздел 2.17) |
 | `POST /v1/sessions/{id}/next-task`, `POST /v1/sessions/{id}/peek-next` | владелец/admin | Планировщик (long-poll до 25с) |
 | `GET/PUT /v1/sessions/{id}/context-manifest`, `POST /v1/sessions/{id}/context-events`, `POST /v1/sessions/{id}/context` | владелец/admin | Манифест, телеметрия, чтение контекста |
 | `GET /v1/leases/{id}`, `POST /v1/leases/{id}/{heartbeat,complete,fail,release}` | владелец/admin | Lease-операции; session-токен не может трогать чужой lease (`403`) |
@@ -729,6 +731,67 @@ http://127.0.0.1:8787/dashboard
 
 Безопасность: страница отдаётся с `Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`. Dashboard ничего не мутирует (только GET-запросы к API). Для доступа к API всё равно нужен admin-токен; для внешнего контура ставьте TLS/прокси.
 
+### 2.17. Handoff / retire сессии (V2)
+
+Когда контекст сессии переполняется или агент завершает крупный этап, сессию нужно «передать» свежему агенту: не тащить весь старый диалог, а передать компактное состояние со ссылками и версиями артефактов. `POST /v1/sessions/{sessionId}/handoff` делает это одной транзакцией.
+
+```bash
+curl -X POST http://127.0.0.1:8787/v1/sessions/$SID/handoff \\
+  -H "Authorization: Bearer $SESSION_TOKEN" -H "Content-Type: application/json" \\
+  -d '{"reason":"context window is getting full","notes":"tests pass; next: finish foo","evidence_refs":["repo://shop/foo.go#v1","test://go-test"]}'
+```
+
+Тело (`HandoffInput`, все поля опциональны кроме смысла):
+- `reason` (≤1000), `notes` (≤4000), `evidence_refs` (≤50 строк по ≤1000);
+- `retire_source` (default `true`) — закрыть исходную сессию (`status=closed`);
+- `create_session` (default `true`) — создать сессию-преемника и вернуть её `session_token`;
+- `revoke_leases` (default `false`) — разрешить закрытие/передачу с активными lease: они отзываются (`close_reason=session_handoff`), path-локи освобождаются, задачи возвращаются в `ready` (или `failed` при превышении `max_releases_per_task`);
+- `carry_manifest` (default `false`) — перенести записи манифеста в новую сессию как «ссылки»: артефакт/версия/state/position/tokens сохраняются, `cache_confidence` умножается на `0.5`, потому что новая сессия ещё реально не читала эти артефакты;
+- `context_window_tokens` / `reserved_output_tokens` — переопределить лимиты для новой сессии.
+
+Ответ `201`:
+
+```json
+{
+  "handoff": {
+    "id": "handoff_...", "from_session_id": "sess_a", "to_session_id": "sess_b",
+    "reason": "context window is getting full", "notes": "tests pass; next: finish foo",
+    "evidence_refs": ["repo://shop/foo.go#v1", "test://go-test"],
+    "summary": "Session sess_a handoff: context window is getting full",
+    "created_at": "2026-12-28T16:30:00Z",
+    "frame": {"id": "frame_1", "version": "v1", "prefix_hash": "sha256:abc"},
+    "agent": {"key": "backend-agent", "name": "backend-agent-1", "capabilities": ["..."], "provider": "anthropic", "model": "claude-test"},
+    "pool_ids": ["pool_backend"], "acl_subjects": ["team:backend"], "scheduler_policy": "context",
+    "budget": {"limit_usd": 10, "spent_usd": 0.0045, "hard_limit": true},
+    "manifest": {"revision": 2, "source": "snapshot", "used_tokens": 1800, "entries": [
+      {"artifact_id": "art_...", "ref": "repo://shop/foo.go", "current_version": "v1",
+       "version": "v1", "state": "in_context", "position": "prefix", "tokens": 1800,
+       "cache_state": "hot", "cache_confidence": 0.9}
+    ]},
+    "completed_tasks": [
+      {"task_id": "task_...", "title": "Fix foo", "status": "done", "pool_id": "pool_backend", "completed_at": "..."}
+    ],
+    "active_leases_revoked": 0
+  },
+  "source_session": {"id": "sess_a", "status": "closed", "closed_at": "...", "...": "..."},
+  "new_session": {"session": {"id": "sess_b", "status": "active", "assignment_source": "handoff", "scheduler_policy": "context", "...": "..."}, "session_token": "cb_sess_..."}
+}
+```
+
+Что попадает в пакет:
+- `frame` (id/version/prefix_hash), `agent`, `pool_ids`, `acl_subjects`, `scheduler_policy`;
+- `budget`: `limit_usd`, `spent_usd` (сумма usage), `hard_limit`;
+- `manifest`: записи сессии с `ref`, `version` и `current_version` артефакта на момент handoff (это и есть версии артефактов; содержимое не копируется);
+- `completed_tasks`: последние 10 `done`-задач, чей последний `completed` lease принадлежал этой сессии;
+- `evidence_refs` и `notes` — явные ссылки/заметки оператора или агента. Содержимое артефактов в пакет не входит.
+
+Семантика:
+- **Активные lease.** По умолчанию handoff с активными lease возвращает `409 SESSION_LEASE_ACTIVE` со списком `active_lease_ids`. Если передан `revoke_leases=true`, lease отзываются так же, как при `POST /close` (path-локи освобождаются, задача возвращается в очередь). После этого пакет строится по обновлённому состоянию сессии.
+- **Преемник.** Новая сессия получает `assignment_source="handoff"`, те же `agent`, `pool_ids`, `acl_subjects`, `frame`, `scheduler_policy`, `telemetry_mode` и бюджет; по умолчанию её манифест пуст (`manifest_revision=0`), при `carry_manifest=true` — ревизия 1 с половинной уверенностью кэша. `POST /handoff` не выдаёт новой сессии задачу: она сама вызывает `next_task`.
+- **Закрытая сессия.** Повторный handoff закрытой сессии — `409 SESSION_CLOSED`. `retire_source=false` позволяет сделать fork-пакет (исходная сессия остаётся активной), `create_session=false` — только сохранить пакет.
+- **Доступ.** Handoff доступен admin-токену и токену самой сессии (`AssertSessionAccess`). `GET /v1/handoffs/{id}` доступен admin и токенам source/replacement сессии; остальным — `404`. Пакет хранится в таблице `session_handoffs` (миграция `0006_session_handoffs.sql`), `GET` возвращает его без `summary`-обёртки: `{id, from_session_id, to_session_id, reason, created_at, package}`.
+
+Ограничения: handoff не сжимает историю диалога и не генерирует LLM-summary (это делает агент/оператор в `notes`); версия `current_version` фиксируется в пакете на момент handoff, но не закрепляется за новой сессией как lease; автоматического решения «пора делать handoff» (по заполнению контекста) пока нет — это явный вызов API.
 
 ---
 
@@ -740,7 +803,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 58 тестов:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 61 тест:
 
 - `internal/domain/scoring_test.go` (6): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback.
 - `internal/httpapi/scheduler_test.go` (6): hot vs cold + lease limit; locality gate fallback; long-poll с пробуждением; `WAIT_TIMEOUT`; сериализация write scope и освобождение после release; `must_refresh` и инвалидация манифеста после complete.
@@ -752,6 +815,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/batchplanner/batchplanner_test.go` (5): greedy + локальный поиск (свопы, заполнение пустого слота через донора, ineligible-пары), лимиты пулов, конфликты задач, пустой вход.
 - `internal/httpapi/batch_planner_test.go` (2): план сопоставляет hot-задачу сессии с горячим манифестом и холодную — сессии без контекста, ничего не лизует и не пишет решений; учитывает write-scope конфликты, ёмкость пула, фильтр `session_ids`, валидацию и `403` для session-токена.
 - `internal/httpapi/dashboard_test.go` (1): `GET /dashboard` и `/dashboard/` отдают HTML с CSP, без admin-токена в разметке, содержат вызовы read-only метрик/экспериментов; POST не проходит.
+- `internal/httpapi/handoff_test.go` (3): handoff создаёт replacement-сессию с `assignment_source=handoff`, сохраняет frame/agent/manifest/completed_tasks/budget/notes/evidence, закрывает source и кладёт `ready`-задачу нетронутой; fork с `carry_manifest=true` переносит манифест с `confidence×0.5` и не меняет исходный, пакет-only режим, валидация; активный lease блокирует handoff (`409`), с `revoke_leases=true` lease отзывается, задача возвращается в `ready`, а `create_session=false` не создаёт преемника.
 - `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
 - `internal/httpapi/concurrency_test.go` (1): 15 одновременных `next_task` с разными ключами (больше размера основного пула БД) и 12 одновременных запросов с одним ключом — проверка отсутствия взаимной блокировки lock-пула, уникальности lease и корректного replay.
 - `internal/adapters/adapters_test.go` (4): дефолты и валидация конфига pull-адаптеров, загрузка inline/файла, разрешение путей `field_map` (включая индексы массивов), маппинг элемента фида с `defaults`, авто-`external_id` и числовыми ID.
@@ -792,6 +856,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - **Метрики:** `stale_context_incidents` и `conflict_incidents` всегда `0` — заглушки контракта, как и в TS.
 - **Shadow / baseline политики, отчёт эксперимента и auto A/B с guardrails добавлены только в Go-версию** (в TS-эталоне их нет). Auto-разбиение включается только явным `scheduler_policy="auto"` и `CB_EXPERIMENT_CONFIG`; ramp-расписания и последовательных статтестов нет, guardrail-пороги применяются к последнему окну и влияют только на новые auto-сессии (явные `context`-сессии не блокируются). В shadow-режиме рекомендация не возвращается агенту в `next_task`, только в decision log и `GET /v1/metrics/experiments`; рекомендованные/выданные задачи в отчёте оцениваются по их текущему статусу (`done`/нет), а не по моменту завершения внутри окна.
 - **Batch-планировщик добавлен только в Go-версию** (в TS-эталоне его нет). Это preview-эвристика (greedy + локальный поиск) на одну «волну» (одна задача на сессию), без резервирования/apply и без интеграции в `next_task`; точный min-cost flow/CP-SAT не реализован.
+- **Handoff/retire добавлен в Go-версию** (в TS-эталоне его нет): пакет — компактное состояние (frame, версии артефактов, последние задачи, бюджет, заметки/ссылки), без сжатия диалога и без LLM-саммари; автозапуск по заполнению контекста не реализован.
 - **Граф кода и автопрофиль добавлены только в Go-версию** (в TS-эталоне их нет). Встроенный индексатор — эвристический: импорты Go/Python/JS/TS, test links по именам, git co-change; AST/tree-sitter/LSP/SCIP не запускаются, для них предусмотрен импорт рёбер через `POST /v1/code-graph/edges`. Профиль — рекомендация с confidence, а не замена ручному `context_needs`; `auto_profile` по умолчанию выключен.
 - **Hooks/gateway адаптер и ingest-токен добавлены только в Go-версию** (в TS-эталоне их нет). Адаптер generic: эвристики распознавания инструментов покрывают распространённые имена (`Read`, `Edit`, `Write`, `MultiEdit`, `apply_patch`, ...), для остальных инструментов используйте явные `action`/`artifact_*`; реальные метрики prompt cache провайдера по-прежнему не считываются (cache_state — заявленный хук), автоматической настройки хуков в Claude Code/OpenHands нет — хук настраивается на стороне harness.
 - **Адаптеры задач добавлены только в Go-версию** (в TS-эталоне их нет). Реализованы generic HTTP push и HTTP pull; специализированных коннекторов Jira/Linear/GitHub/Sentry и двусторонней синхронизации статусов (кроме `cancel` и обновления очереди) нет. Push-эндпоинты используют admin-токен (отдельного ingest-токена `cb_ing_` пока нет). Pull-адаптеры работают в процессе `cmd/context-broker`; при нескольких репликах они опрашивают источник параллельно (это безопасно благодаря upsert по `(source, external_id)`, но создаёт лишние запросы). Автоматической отмены задач, исчезнувших из фида, нет — для этого нужно явно вызвать `POST /v1/adapters/http/tasks/cancel`.
