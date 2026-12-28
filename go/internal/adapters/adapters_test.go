@@ -20,9 +20,12 @@ func TestNormalizeConfigDefaultsAndValidation(t *testing.T) {
 	badCases := []HTTPConfig{
 		{Name: "tracker", PoolID: "", URL: "http://example.com/tasks"},
 		{Name: "tracker", PoolID: "pool_1", URL: "ftp://example.com/tasks"},
-		{Name: "tracker", PoolID: "pool_1", URL: "http://example.com/tasks", Type: "jira"},
+		{Name: "tracker", PoolID: "pool_1", URL: "http://example.com/tasks", Type: "trello"},
 		{Name: "bad name", PoolID: "pool_1", URL: "http://example.com/tasks"},
 		{Name: "tracker", PoolID: "pool_1", URL: "http://example.com/tasks", Method: "POST"},
+		{Name: "tracker", PoolID: "pool_1", URL: "http://example.com/tasks", Method: "PUT"},
+		{Name: "tracker", PoolID: "pool_1", URL: "http://example.com/tasks", Method: "POST", Body: []byte("not json")},
+		{Name: "tracker", PoolID: "pool_1", URL: "http://example.com/tasks", Method: "GET", Body: []byte(`{"q":1}`)},
 		{Name: "tracker", PoolID: "pool_1", URL: "http://example.com/tasks", IntervalSeconds: -1},
 		{Name: "tracker", PoolID: "pool_1", URL: "http://example.com/tasks", TimeoutSeconds: 1000},
 		{Name: "tracker", PoolID: "pool_1", URL: "http://example.com/tasks", Source: "bad/source"},

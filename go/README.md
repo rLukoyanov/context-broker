@@ -83,7 +83,7 @@ internal/service       прикладной слой и транзакции: п
                        планировщик, lease/верификация, решения, usage, метрики, идемпотентность,
                        upsert внешних задач (UpsertExternalTask / CancelExternalTask),
                        hooks/gateway телеметрия (ProcessHooks), code graph storage/профилирование
-internal/adapters      адаптеры задач: конфиг pull-адаптеров, HTTP-поллер с field_map/defaults, Manager
+internal/adapters      адаптеры задач: конфиг pull-адаптеров, HTTP-поллер с field_map/defaults и коннекторами GitHub/Jira/Linear/Sentry, Manager
 internal/codegraph     чистый анализатор кода: импорты Go/Python/JS/TS, test links, git co-change, Profile()
 internal/httpapi       REST /v1, auth (admin/session/ingest), строгая валидация JSON, ошибки,
                        MCP Streamable HTTP /v1/mcp, HTTP push-адаптер /v1/adapters/http/*,
@@ -382,13 +382,61 @@ Pull-адаптеры описываются JSON-файлом (`CB_ADAPTERS_FIL
 }
 ```
 
-- `type` — только `http` (MVP); `method` — `GET`; `headers` подмешиваются в запрос; `timeout_seconds` ограничивает запрос и ответ (лимит тела 8 MiB).
+- `type` — `http` (generic JSON), `github`, `jira`, `linear` или `sentry` (раздел 2.9.3); `method` — `GET` (по умолчанию) или `POST` с JSON-`body` (для `linear` тело по умолчанию — встроенный GraphQL-запрос); `headers` подмешиваются в запрос; `timeout_seconds` ограничивает запрос и ответ (лимит тела 8 MiB).
 - `tasks_path` — путь к массиву задач в ответе (точка-разделитель, можно `items` или `data.tasks`; `"."` — если корень ответа сам массив; по умолчанию `tasks`). Элементы — JSON-объекты; поля называются как в `ExternalTaskInput` (`external_id`, `title`, `goal`, `priority`, `value`, `capabilities`, `context_needs`, `verification`, ...).
 - `field_map` переопределяет поля задачи значениями из вложенных полей элемента (поддерживаются точки и индексы массивов: `fields.summary`, `items.0.title`); `defaults` подставляются для отсутствующих полей; `pool_id` и `source` всегда берутся из конфига адаптера. `external_id` может быть числом — он приводится к строке; если его нет, вычисляется стабильный `auto-<hash>`.
 - `enabled: false` отключает адаптер (он остаётся в `GET /v1/adapters`). Ошибка HTTP/JSON/сети записывается в `last_error`, не роняет сервер и повторяется на следующем тике; битые элементы считаются в `failed`, остальные импортируются. Повторный опрос идемпотентен: неизменённые задачи получают `unchanged` без revision bump.
 - `GET /v1/adapters` показывает по каждому адаптеру: `name`, `type`, `pool_id`, `url`, `source`, `enabled`, `interval_seconds`, `last_run_at`, `last_success_at`, `last_error`, `fetched`, `created`, `updated`, `unchanged`, `failed`. Если адаптеры не настроены, `adapters` — пустой массив.
 
-Расширение под конкретные системы (Jira, Linear, GitHub Issues, Sentry) сводится к реализации интерфейса `adapters.Source` (`Name()`, `PollOnce(ctx)`) или внешнему конвертеру, который присылает нормализованные задачи на push-эндпоинт; ядро планировщика и lease при этом не меняется.
+Для систем, не покрытых встроенными коннекторами (2.9.3), расширение сводится к реализации интерфейса `adapters.Source` (`Name()`, `PollOnce(ctx)`) или внешнему конвертеру, который присылает нормализованные задачи на push-эндпоинт; ядро планировщика и lease при этом не меняется.
+
+#### 2.9.3. Специализированные коннекторы (GitHub Issues, Jira, Linear, Sentry)
+
+Pull-адаптеры умеют не только generic JSON (`type: "http"`), но и разбирать ответы четырёх трекеров «из коробки»: `type` может быть `github`, `jira`, `linear` или `sentry`. Коннектор — тот же `HTTPPoller` и тот же `UpsertExternalTask`: меняются только URL/метод/путь к массиву и преобразование элемента провайдера в `ExternalTaskInput`. Ядро планировщика, lease и верификация не меняются.
+
+```json
+{
+  "adapters": [
+    {
+      "name": "github-shop", "type": "github", "pool_id": "pool_backend",
+      "url": "https://api.github.com/repos/acme/shop/issues?state=open&per_page=100",
+      "headers": {"Authorization": "Bearer ghp_..."},
+      "defaults": {"capabilities": ["repo:shop", "lang:go"], "verification": {"mode": "evidence", "required_evidence": ["tests"]}}
+    },
+    {
+      "name": "jira-eng", "type": "jira", "pool_id": "pool_backend",
+      "url": "https://acme.atlassian.net/rest/api/3/search?jql=project=ENG%20AND%20statusCategory%3D%22To%20Do%22",
+      "headers": {"Authorization": "Basic ..."}
+    },
+    {
+      "name": "linear-eng", "type": "linear", "pool_id": "pool_backend",
+      "url": "https://api.linear.app/graphql",
+      "headers": {"Authorization": "lin_api_..."},
+      "defaults": {"capabilities": ["repo:shop", "lang:go"], "verification": {"mode": "evidence", "required_evidence": ["tests"]}}
+    },
+    {
+      "name": "sentry-shop", "type": "sentry", "pool_id": "pool_backend",
+      "url": "https://sentry.io/api/0/projects/acme/shop/issues/?query=is:unresolved",
+      "headers": {"Authorization": "Bearer sntrys_..."}
+    }
+  ]
+}
+```
+
+| `type` | Метод и тело по умолчанию | `tasks_path` по умолчанию | Что извлекается |
+|---|---|---|---|
+| `github` | `GET` | `"."` (корень — массив issues) | `external_id = owner/repo#number` (из `repository_url`/`html_url`), `title`, `goal = body`, `external_url = html_url`, `metadata = {provider, repository, number, state, author, labels}`; pull requests (`pull_request` != null) пропускаются |
+| `jira` | `GET` | `"issues"` | `external_id = key`, `title = fields.summary`, `goal = fields.description` (строка или ADF → текст), `external_url = <origin>/browse/<key>` из `self`, `priority` из `fields.priority.name` (Highest/High/Medium/Low/Lowest → 90/70/50/30/10), `metadata = {provider, labels, priority, status, issue_type, project, assignee}` |
+| `linear` | `POST` с GraphQL-запросом по умолчанию (`issues(first: 50)`) | `"data.issues.nodes"` | `external_id = identifier`, `title`, `goal = description`, `external_url = url`, `priority` (1 urgent→95, 2 high→80, 3 medium→60, 4 low→40), `metadata = {provider, labels, state, team, priority}` |
+| `sentry` | `GET` | `"."` (корень — массив issues) | `external_id = shortId` (fallback `id`/`groupId`), `title`, `goal = culprit + metadata.value`, `external_url = permalink`, `priority` по `level` (fatal 90, error 75, warning 50, info 30, debug 10), `metadata = {provider, level, status, count, first_seen, last_seen, project}` |
+
+Правила коннекторов:
+- если `source` не задан, для `http` он по умолчанию равен `name`, а для коннекторов — типу (`github`, `jira`, `linear`, `sentry`); `pool_id` и `source` всегда берутся из конфига;
+- `tasks_path`, `method`, `body` можно переопределить вручную; `body` разрешён только для `POST`, должен быть валидным JSON (до 64 KiB), `Content-Type: application/json` подставляется, если заголовок не задан;
+- для `linear` при пустом `body` подставляется встроенный GraphQL-запрос `issues(first: 50)`; свой запрос можно передать в `body`, а ответ обязан содержать массив в `tasks_path` (по умолчанию `data.issues.nodes`);
+- `defaults` подставляют отсутствующие поля (например, `capabilities`, `verification`, `auto_profile`, `write_scope`), `field_map` может переопределить любое поле по пути в исходном JSON провайдера (например, `"title": "fields.summary"`);
+- авторизация передаётся через `headers` (GitHub: `Bearer <pat>`, Jira: `Basic <base64(email:token)>`, Linear: `Authorization: <api_key>`, Sentry: `Bearer <token>`); заголовки не попадают в `GET /v1/adapters` и логи;
+- двусторонней синхронизации статусов нет: задачи создаются/обновляются в брокере, а закрытие в трекере можно транслировать через `POST /v1/adapters/http/tasks/cancel`.
 
 ### 2.10. V1 hooks/gateway адаптер телеметрии и ingest-токен
 
@@ -803,7 +851,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 61 тест:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 64 теста:
 
 - `internal/domain/scoring_test.go` (6): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback.
 - `internal/httpapi/scheduler_test.go` (6): hot vs cold + lease limit; locality gate fallback; long-poll с пробуждением; `WAIT_TIMEOUT`; сериализация write scope и освобождение после release; `must_refresh` и инвалидация манифеста после complete.
@@ -819,6 +867,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
 - `internal/httpapi/concurrency_test.go` (1): 15 одновременных `next_task` с разными ключами (больше размера основного пула БД) и 12 одновременных запросов с одним ключом — проверка отсутствия взаимной блокировки lock-пула, уникальности lease и корректного replay.
 - `internal/adapters/adapters_test.go` (4): дефолты и валидация конфига pull-адаптеров, загрузка inline/файла, разрешение путей `field_map` (включая индексы массивов), маппинг элемента фида с `defaults`, авто-`external_id` и числовыми ID.
+- `internal/adapters/connectors_test.go` (3): дефолты/валидация коннекторов (метод, source, tasks_path, встроенный GraphQL для Linear, POST body); маппинг GitHub/Jira (ADF)/Linear/Sentry в `ExternalTaskInput` (id, url, goal, priority, metadata) и пропуск GitHub PR; fetch через httptest с проверкой пути, метода, тела и заголовков для всех четырёх провайдеров.
 - `internal/httpapi/adapters_test.go` (2): HTTP push — создание/обновление по `(source, external_id)`, независимость источников, `unchanged` для leased/cancelled без перезаписи, внешняя отмена с отзывом lease, валидация/авторизация, батч с частичными ошибками, `GET /v1/adapters`; HTTP pull — импорт фида с `field_map`/`defaults`, идемпотентный повторный опрос без revision bump, устойчивость к битому элементу, ошибка авторизации у источника, фоновый `Manager` и статус адаптера через `GET /v1/adapters`.
 - `internal/service/hooks_test.go` (2): маппинг `file_path + repo_root + repo_ref` → ref артефакта (включая Windows-пути, относительные пути, пути вне checkout) и классификация хостов/инструментов (`PostToolUse`/`post_tool_use`, read/write/edit, action override).
 - `internal/codegraph/codegraph_test.go` (2): индексация импортов Go/Python/JS/TS, test links, git co-change (реальный временный git-репозиторий), профилирование seeds по `write_scope`/тексту/префиксу, BFS глубины 2, confidence/порядок, `min_confidence`/`max_needs`, внешние symbol-рёбра.
@@ -859,7 +908,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - **Handoff/retire добавлен в Go-версию** (в TS-эталоне его нет): пакет — компактное состояние (frame, версии артефактов, последние задачи, бюджет, заметки/ссылки), без сжатия диалога и без LLM-саммари; автозапуск по заполнению контекста не реализован.
 - **Граф кода и автопрофиль добавлены только в Go-версию** (в TS-эталоне их нет). Встроенный индексатор — эвристический: импорты Go/Python/JS/TS, test links по именам, git co-change; AST/tree-sitter/LSP/SCIP не запускаются, для них предусмотрен импорт рёбер через `POST /v1/code-graph/edges`. Профиль — рекомендация с confidence, а не замена ручному `context_needs`; `auto_profile` по умолчанию выключен.
 - **Hooks/gateway адаптер и ingest-токен добавлены только в Go-версию** (в TS-эталоне их нет). Адаптер generic: эвристики распознавания инструментов покрывают распространённые имена (`Read`, `Edit`, `Write`, `MultiEdit`, `apply_patch`, ...), для остальных инструментов используйте явные `action`/`artifact_*`; реальные метрики prompt cache провайдера по-прежнему не считываются (cache_state — заявленный хук), автоматической настройки хуков в Claude Code/OpenHands нет — хук настраивается на стороне harness.
-- **Адаптеры задач добавлены только в Go-версию** (в TS-эталоне их нет). Реализованы generic HTTP push и HTTP pull; специализированных коннекторов Jira/Linear/GitHub/Sentry и двусторонней синхронизации статусов (кроме `cancel` и обновления очереди) нет. Push-эндпоинты используют admin-токен (отдельного ingest-токена `cb_ing_` пока нет). Pull-адаптеры работают в процессе `cmd/context-broker`; при нескольких репликах они опрашивают источник параллельно (это безопасно благодаря upsert по `(source, external_id)`, но создаёт лишние запросы). Автоматической отмены задач, исчезнувших из фида, нет — для этого нужно явно вызвать `POST /v1/adapters/http/tasks/cancel`.
+- **Адаптеры задач добавлены только в Go-версию** (в TS-эталоне их нет). Реализованы generic HTTP push и HTTP pull, а также встроенные коннекторы GitHub Issues, Jira, Linear и Sentry (маппинг полей, приоритетов и метаданных; 2.9.3). Двусторонней синхронизации статусов (кроме `cancel` и обновления очереди) нет; пагинация и rate-limit/retry провайдеров не реализованы — коннектор делает один запрос за тик и импортирует то, что вернул провайдер. Push-эндпоинты используют admin-токен (отдельного ingest-токена `cb_ing_` пока нет). Pull-адаптеры работают в процессе `cmd/context-broker`; при нескольких репликах они опрашивают источник параллельно (это безопасно благодаря upsert по `(source, external_id)`, но создаёт лишние запросы). Автоматической отмены задач, исчезнувших из фида, нет — для этого нужно явно вызвать `POST /v1/adapters/http/tasks/cancel`.
 - **Не входит в MVP** (согласно промпту): UI/дашборд, batch-планировщик, ML/bandit, handoff/retire, prefetch, OAuth/SSO, перенос `eval/` и `pilot/` на Go.
 
 ---
