@@ -78,6 +78,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	testCfg.Experiment = experiment
+	testCfg.LearnedPSuccess = config.LearnedPSuccessConfig{Mode: config.LearnedPSuccessBlend, PriorStrength: 4, MinSamples: 10}
 	testSvc = service.New(testPoolDB, testCfg, nil)
 	app := &httpapi.App{Svc: testSvc, Cfg: testCfg}
 	testServer = httptest.NewServer(app.Handler())
