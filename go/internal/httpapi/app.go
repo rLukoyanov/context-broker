@@ -77,6 +77,12 @@ func (a *App) resolveToken(ctx context.Context, token string) (*service.Auth, er
 	if a.Cfg.AdminToken != "" && subtle.ConstantTimeCompare(adminHash[:], candidateHash[:]) == 1 {
 		return &service.Auth{Type: "admin", WorkspaceID: a.Cfg.WorkspaceID, Token: token}, nil
 	}
+	if a.Cfg.IngestToken != "" {
+		ingestHash := sha256.Sum256([]byte(a.Cfg.IngestToken))
+		if subtle.ConstantTimeCompare(ingestHash[:], candidateHash[:]) == 1 {
+			return &service.Auth{Type: "ingest", WorkspaceID: a.Cfg.WorkspaceID, Token: token}, nil
+		}
+	}
 	session, err := a.Svc.FindSessionByToken(ctx, token)
 	if err != nil {
 		return nil, err
@@ -222,6 +228,7 @@ func (a *App) registerRoutes(mux *http.ServeMux) {
 	a.registerTaskRoutes(mux)
 	a.registerArtifactRoutes(mux)
 	a.registerAdapterRoutes(mux)
+	a.registerHookRoutes(mux)
 	a.registerSessionRoutes(mux)
 	a.registerLeaseRoutes(mux)
 	a.registerDecisionAndMetricRoutes(mux)

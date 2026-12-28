@@ -64,6 +64,35 @@ type PoolPatchInput struct {
 	QuotaWeight         *float64            `json:"quota_weight"`
 }
 
+// HookEvent is one normalized harness/gateway telemetry event accepted by the
+// hooks adapter (POST /v1/adapters/hooks/{sessionId}). Hook names are
+// normalized leniently: PostToolUse, post_tool_use and post-tool-use are the
+// same hook.
+type HookEvent struct {
+	Hook                string      `json:"hook"`
+	Tool                string      `json:"tool,omitempty"`
+	FilePath            string      `json:"file_path,omitempty"`
+	ArtifactID          string      `json:"artifact_id,omitempty"`
+	ArtifactRef         string      `json:"artifact_ref,omitempty"`
+	Action              string      `json:"action,omitempty"` // seen|read|written|write|edit|evicted (optional override)
+	Tokens              *int        `json:"tokens,omitempty"`
+	CacheState          *string     `json:"cache_state,omitempty"`
+	Position            *string     `json:"position,omitempty"`
+	Usage               *UsageInput `json:"usage,omitempty"`
+	LeaseID             *string     `json:"lease_id,omitempty"`
+	RetainedArtifactIDs *[]string   `json:"retained_artifact_ids,omitempty"`
+}
+
+// HookBatchInput is the body of POST /v1/adapters/hooks/{sessionId}.
+// RepoRoot + RepoRef translate tool file paths (for example
+// /workspace/shop/foo.go) into artifact refs (repo://shop/foo.go).
+type HookBatchInput struct {
+	Source   string      `json:"source"` // hooks (default) | gateway | sdk | self_report
+	RepoRef  string      `json:"repo_ref,omitempty"`
+	RepoRoot string      `json:"repo_root,omitempty"`
+	Events   []HookEvent `json:"events"`
+}
+
 // ExternalTaskInput is the normalized payload accepted by task adapters
 // (HTTP push endpoint and HTTP pull pollers). Identity is (source, external_id).
 type ExternalTaskInput struct {

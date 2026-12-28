@@ -27,6 +27,7 @@ type Config struct {
 	DatabaseURL          string
 	WorkspaceID          string
 	AdminToken           string
+	IngestToken          string // optional V1 telemetry-ingest token (hooks/gateway manifests & events)
 	AllowedHosts         []string
 	AllowedOrigins       []string
 	LeaseSweepInterval   int // milliseconds between expiry sweeps
@@ -49,6 +50,7 @@ func Load() (Config, error) {
 		DatabaseURL:          getEnv("DATABASE_URL", "postgres://context_broker:context_broker@localhost:54329/context_broker"),
 		WorkspaceID:          getEnv("CB_WORKSPACE_ID", "ws_default"),
 		AdminToken:           os.Getenv("CB_ADMIN_TOKEN"),
+		IngestToken:          os.Getenv("CB_INGEST_TOKEN"),
 		AllowedHosts:         getListEnv("CB_ALLOWED_HOSTS"),
 		AllowedOrigins:       getListEnv("CB_ALLOWED_ORIGINS"),
 		LeaseSweepInterval:   getIntEnv("LEASE_SWEEP_INTERVAL_MS", 5000),
@@ -70,6 +72,9 @@ func Load() (Config, error) {
 		if cfg.AdminToken == devAdminToken {
 			return cfg, fmt.Errorf("CB_ADMIN_TOKEN must be changed from the development default in production")
 		}
+	}
+	if cfg.IngestToken != "" && cfg.IngestToken == cfg.AdminToken {
+		return cfg, fmt.Errorf("CB_INGEST_TOKEN must be different from CB_ADMIN_TOKEN")
 	}
 	if cfg.AdminToken == "" {
 		cfg.AdminToken = devAdminToken

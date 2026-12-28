@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-27T07:23:55Z",
-  "workspace_id": "ws_report_1798356235167938000",
+  "generated_at": "2026-12-28T14:31:10Z",
+  "workspace_id": "ws_report_1798468270436213000",
   "pools": [
     {
-      "id": "pool_72cf9ca10c1e3d7a",
+      "id": "pool_a9f4c06fe0c04412",
       "name": "backend-core",
       "enabled": true,
       "fairness_group": "platform",
@@ -16,7 +16,7 @@
       }
     },
     {
-      "id": "pool_77864580615bbc29",
+      "id": "pool_83af4339580f18ba",
       "name": "data-pipeline",
       "enabled": true,
       "fairness_group": "data",
@@ -31,8 +31,8 @@
   ],
   "tasks": [
     {
-      "id": "task_97ef2f77d38daf1c",
-      "pool_id": "pool_72cf9ca10c1e3d7a",
+      "id": "task_8b9cceb364aa4d14",
+      "pool_id": "pool_a9f4c06fe0c04412",
       "pool_name": "backend-core",
       "title": "Fix flaky handler test",
       "status": "done",
@@ -46,8 +46,8 @@
       "context_needs": 1
     },
     {
-      "id": "task_db8ac71196cee51e",
-      "pool_id": "pool_72cf9ca10c1e3d7a",
+      "id": "task_1f11ebc8ba56421f",
+      "pool_id": "pool_a9f4c06fe0c04412",
       "pool_name": "backend-core",
       "title": "Integrate legacy importer",
       "status": "failed",
@@ -61,8 +61,8 @@
       "context_needs": 1
     },
     {
-      "id": "task_47c06de40f25a343",
-      "pool_id": "pool_72cf9ca10c1e3d7a",
+      "id": "task_96518054d48681ec",
+      "pool_id": "pool_a9f4c06fe0c04412",
       "pool_name": "backend-core",
       "title": "Refactor bar module",
       "status": "ready",
@@ -76,8 +76,8 @@
       "context_needs": 1
     },
     {
-      "id": "task_02c8f00804cde206",
-      "pool_id": "pool_72cf9ca10c1e3d7a",
+      "id": "task_cb0cad686d3f217a",
+      "pool_id": "pool_a9f4c06fe0c04412",
       "pool_name": "backend-core",
       "title": "Refresh architecture doc",
       "status": "done",
@@ -91,8 +91,8 @@
       "context_needs": 1
     },
     {
-      "id": "task_93ef8d447680776f",
-      "pool_id": "pool_72cf9ca10c1e3d7a",
+      "id": "task_c14580a0d1fcd8d5",
+      "pool_id": "pool_a9f4c06fe0c04412",
       "pool_name": "backend-core",
       "title": "Write foo tests",
       "status": "done",
@@ -106,8 +106,8 @@
       "context_needs": 2
     },
     {
-      "id": "task_96e6f132a5b4d6dc",
-      "pool_id": "pool_77864580615bbc29",
+      "id": "task_f669cbaf572857c0",
+      "pool_id": "pool_83af4339580f18ba",
       "pool_name": "data-pipeline",
       "title": "Migrate orders table",
       "status": "done",
@@ -121,8 +121,8 @@
       "context_needs": 0
     },
     {
-      "id": "task_b9dac2cd700c24f1",
-      "pool_id": "pool_77864580615bbc29",
+      "id": "task_7a153d0ac3a5ddc2",
+      "pool_id": "pool_83af4339580f18ba",
       "pool_name": "data-pipeline",
       "title": "Backfill legacy rows",
       "status": "cancelled",
@@ -136,8 +136,8 @@
       "context_needs": 0
     },
     {
-      "id": "task_2f3797025cf99277",
-      "pool_id": "pool_77864580615bbc29",
+      "id": "task_5cc9be75b9d00fa8",
+      "pool_id": "pool_83af4339580f18ba",
       "pool_name": "data-pipeline",
       "title": "Verify orders migration",
       "status": "ready",
@@ -153,10 +153,10 @@
   ],
   "decisions": [
     {
-      "id": "dec_533c0c9402e896d8",
+      "id": "dec_e98eca58d88af6e7",
       "session_label": "backend-agent-1",
       "result": "leased",
-      "selected_task_id": "task_93ef8d447680776f",
+      "selected_task_id": "task_c14580a0d1fcd8d5",
       "selected_task": "Write foo tests",
       "fallback": false,
       "reason_codes": [
@@ -166,12 +166,12 @@
       "manifest_revision": 1,
       "candidates": [
         {
-          "task_id": "task_93ef8d447680776f",
+          "task_id": "task_c14580a0d1fcd8d5",
           "task_title": "Write foo tests",
           "pool_name": "backend-core",
           "rank": 1,
           "chosen": true,
-          "score": 31.31591787616818,
+          "score": 31.315915925709373,
           "fallback": false,
           "reason_codes": [
             "AFFINITY_HOT",
@@ -185,17 +185,17 @@
             "cost_switch_usd": 0,
             "p_success": 0.74,
             "risk_penalty_usd": 0.002,
-            "score": 31.315918,
+            "score": 31.315916,
             "value": 3.000001
           }
         },
         {
-          "task_id": "task_02c8f00804cde206",
+          "task_id": "task_cb0cad686d3f217a",
           "task_title": "Refresh architecture doc",
           "pool_name": "backend-core",
           "rank": 2,
           "chosen": false,
-          "score": 24.594064115081473,
+          "score": 24.594062733305524,
           "fallback": false,
           "reason_codes": [
             "LOW_DELTA"
@@ -208,17 +208,17 @@
             "cost_switch_usd": 0,
             "p_success": 0.684,
             "risk_penalty_usd": 0.002,
-            "score": 24.594064,
+            "score": 24.594063,
             "value": 2.000001
           }
         },
         {
-          "task_id": "task_97ef2f77d38daf1c",
+          "task_id": "task_8b9cceb364aa4d14",
           "task_title": "Fix flaky handler test",
           "pool_name": "backend-core",
           "rank": 3,
           "chosen": false,
-          "score": 19.200007199519998,
+          "score": 19.20000617456,
           "fallback": false,
           "reason_codes": [
             "HIGH_VALUE",
@@ -232,18 +232,18 @@
             "cost_switch_usd": 0,
             "p_success": 0.6,
             "risk_penalty_usd": 0.002,
-            "score": 19.200007,
+            "score": 19.200006,
             "value": 2.500001
           }
         }
       ],
-      "created_at": "2026-12-27T11:23:55.301085+04:00"
+      "created_at": "2026-12-28T18:31:10.551712+04:00"
     },
     {
-      "id": "dec_d80342a86eecdb78",
+      "id": "dec_da81d4a3ab0d882b",
       "session_label": "backend-agent-1",
       "result": "leased",
-      "selected_task_id": "task_02c8f00804cde206",
+      "selected_task_id": "task_cb0cad686d3f217a",
       "selected_task": "Refresh architecture doc",
       "fallback": false,
       "reason_codes": [
@@ -252,12 +252,12 @@
       "manifest_revision": 1,
       "candidates": [
         {
-          "task_id": "task_02c8f00804cde206",
+          "task_id": "task_cb0cad686d3f217a",
           "task_title": "Refresh architecture doc",
           "pool_name": "backend-core",
           "rank": 1,
           "chosen": true,
-          "score": 24.594071307612644,
+          "score": 24.59406914743488,
           "fallback": false,
           "reason_codes": [
             "LOW_DELTA"
@@ -270,17 +270,17 @@
             "cost_switch_usd": 0,
             "p_success": 0.684,
             "risk_penalty_usd": 0.002,
-            "score": 24.594071,
+            "score": 24.594069,
             "value": 2.000001
           }
         },
         {
-          "task_id": "task_97ef2f77d38daf1c",
+          "task_id": "task_8b9cceb364aa4d14",
           "task_title": "Fix flaky handler test",
           "pool_name": "backend-core",
           "rank": 2,
           "chosen": false,
-          "score": 19.200012814559997,
+          "score": 19.200011181919997,
           "fallback": false,
           "reason_codes": [
             "HIGH_VALUE",
@@ -294,17 +294,17 @@
             "cost_switch_usd": 0,
             "p_success": 0.6,
             "risk_penalty_usd": 0.002,
-            "score": 19.200013,
-            "value": 2.500002
+            "score": 19.200011,
+            "value": 2.500001
           }
         },
         {
-          "task_id": "task_db8ac71196cee51e",
+          "task_id": "task_1f11ebc8ba56421f",
           "task_title": "Integrate legacy importer",
           "pool_name": "backend-core",
           "rank": 3,
           "chosen": false,
-          "score": 11.520007303584,
+          "score": 11.520006468192001,
           "fallback": false,
           "reason_codes": [
             "HIGH_VALUE",
@@ -318,18 +318,18 @@
             "cost_switch_usd": 0,
             "p_success": 0.6,
             "risk_penalty_usd": 0.002,
-            "score": 11.520007,
+            "score": 11.520006,
             "value": 1.500001
           }
         }
       ],
-      "created_at": "2026-12-27T11:23:55.336179+04:00"
+      "created_at": "2026-12-28T18:31:10.583008+04:00"
     },
     {
-      "id": "dec_ef8afccbfb037e49",
+      "id": "dec_36b30f2b84e897f5",
       "session_label": "backend-agent-1",
       "result": "leased",
-      "selected_task_id": "task_97ef2f77d38daf1c",
+      "selected_task_id": "task_8b9cceb364aa4d14",
       "selected_task": "Fix flaky handler test",
       "fallback": true,
       "reason_codes": [
@@ -340,12 +340,12 @@
       "manifest_revision": 2,
       "candidates": [
         {
-          "task_id": "task_97ef2f77d38daf1c",
+          "task_id": "task_8b9cceb364aa4d14",
           "task_title": "Fix flaky handler test",
           "pool_name": "backend-core",
           "rank": 1,
           "chosen": true,
-          "score": 98.000091,
+          "score": 98.000076,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY",
@@ -354,12 +354,12 @@
           ]
         },
         {
-          "task_id": "task_db8ac71196cee51e",
+          "task_id": "task_1f11ebc8ba56421f",
           "task_title": "Integrate legacy importer",
           "pool_name": "backend-core",
           "rank": 2,
           "chosen": false,
-          "score": 97.000088,
+          "score": 97.000074,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY",
@@ -368,12 +368,12 @@
           ]
         },
         {
-          "task_id": "task_47c06de40f25a343",
+          "task_id": "task_96518054d48681ec",
           "task_title": "Refactor bar module",
           "pool_name": "backend-core",
           "rank": 3,
           "chosen": false,
-          "score": 95.000096,
+          "score": 95.00008,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY",
@@ -382,13 +382,13 @@
           ]
         }
       ],
-      "created_at": "2026-12-27T11:23:55.365241+04:00"
+      "created_at": "2026-12-28T18:31:10.604111+04:00"
     },
     {
-      "id": "dec_216ca8241ff9a4ec",
+      "id": "dec_789d5b442c103b3c",
       "session_label": "backend-agent-1",
       "result": "leased",
-      "selected_task_id": "task_97ef2f77d38daf1c",
+      "selected_task_id": "task_8b9cceb364aa4d14",
       "selected_task": "Fix flaky handler test",
       "fallback": true,
       "reason_codes": [
@@ -399,12 +399,12 @@
       "manifest_revision": 2,
       "candidates": [
         {
-          "task_id": "task_97ef2f77d38daf1c",
+          "task_id": "task_8b9cceb364aa4d14",
           "task_title": "Fix flaky handler test",
           "pool_name": "backend-core",
           "rank": 1,
           "chosen": true,
-          "score": 98.000103,
+          "score": 98.000085,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY",
@@ -413,12 +413,12 @@
           ]
         },
         {
-          "task_id": "task_db8ac71196cee51e",
+          "task_id": "task_1f11ebc8ba56421f",
           "task_title": "Integrate legacy importer",
           "pool_name": "backend-core",
           "rank": 2,
           "chosen": false,
-          "score": 97.000099,
+          "score": 97.000083,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY",
@@ -427,12 +427,12 @@
           ]
         },
         {
-          "task_id": "task_47c06de40f25a343",
+          "task_id": "task_96518054d48681ec",
           "task_title": "Refactor bar module",
           "pool_name": "backend-core",
           "rank": 3,
           "chosen": false,
-          "score": 95.000108,
+          "score": 95.000089,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY",
@@ -441,13 +441,13 @@
           ]
         }
       ],
-      "created_at": "2026-12-27T11:23:55.379428+04:00"
+      "created_at": "2026-12-28T18:31:10.614806+04:00"
     },
     {
-      "id": "dec_435b169ed01275f4",
+      "id": "dec_140e0dae9168017f",
       "session_label": "backend-agent-1",
       "result": "leased",
-      "selected_task_id": "task_db8ac71196cee51e",
+      "selected_task_id": "task_1f11ebc8ba56421f",
       "selected_task": "Integrate legacy importer",
       "fallback": true,
       "reason_codes": [
@@ -458,12 +458,12 @@
       "manifest_revision": 2,
       "candidates": [
         {
-          "task_id": "task_db8ac71196cee51e",
+          "task_id": "task_1f11ebc8ba56421f",
           "task_title": "Integrate legacy importer",
           "pool_name": "backend-core",
           "rank": 1,
           "chosen": true,
-          "score": 97.000112,
+          "score": 97.000091,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY",
@@ -472,12 +472,12 @@
           ]
         },
         {
-          "task_id": "task_47c06de40f25a343",
+          "task_id": "task_96518054d48681ec",
           "task_title": "Refactor bar module",
           "pool_name": "backend-core",
           "rank": 2,
           "chosen": false,
-          "score": 95.00012,
+          "score": 95.000097,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY",
@@ -486,13 +486,13 @@
           ]
         }
       ],
-      "created_at": "2026-12-27T11:23:55.394642+04:00"
+      "created_at": "2026-12-28T18:31:10.624423+04:00"
     },
     {
-      "id": "dec_a9d69f51d685f2d8",
+      "id": "dec_86a09852c86c06aa",
       "session_label": "data-agent-1",
       "result": "leased",
-      "selected_task_id": "task_96e6f132a5b4d6dc",
+      "selected_task_id": "task_f669cbaf572857c0",
       "selected_task": "Migrate orders table",
       "fallback": true,
       "reason_codes": [
@@ -502,12 +502,12 @@
       "manifest_revision": 0,
       "candidates": [
         {
-          "task_id": "task_96e6f132a5b4d6dc",
+          "task_id": "task_f669cbaf572857c0",
           "task_title": "Migrate orders table",
           "pool_name": "data-pipeline",
           "rank": 1,
           "chosen": true,
-          "score": 80.000119,
+          "score": 80.000096,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY",
@@ -515,22 +515,22 @@
           ]
         },
         {
-          "task_id": "task_b9dac2cd700c24f1",
+          "task_id": "task_7a153d0ac3a5ddc2",
           "task_title": "Backfill legacy rows",
           "pool_name": "data-pipeline",
           "rank": 2,
           "chosen": false,
-          "score": 70.000117,
+          "score": 70.000094,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY"
           ]
         }
       ],
-      "created_at": "2026-12-27T11:23:55.40584+04:00"
+      "created_at": "2026-12-28T18:31:10.633349+04:00"
     },
     {
-      "id": "dec_12d124e333a20407",
+      "id": "dec_44cdb1c505250a87",
       "session_label": "data-agent-1",
       "result": "preview",
       "selected_task_id": "",
@@ -542,19 +542,19 @@
       "manifest_revision": 0,
       "candidates": [
         {
-          "task_id": "task_2f3797025cf99277",
+          "task_id": "task_5cc9be75b9d00fa8",
           "task_title": "Verify orders migration",
           "pool_name": "data-pipeline",
           "rank": 1,
           "chosen": false,
-          "score": 60.000127,
+          "score": 60.000104,
           "fallback": true,
           "reason_codes": [
             "FALLBACK_PRIORITY"
           ]
         }
       ],
-      "created_at": "2026-12-27T11:23:55.421296+04:00"
+      "created_at": "2026-12-28T18:31:10.647342+04:00"
     }
   ],
   "metrics": {
@@ -575,7 +575,7 @@
     "fairness_groups": [
       {
         "fairness_group": "data",
-        "p95_wait_seconds": 0.004,
+        "p95_wait_seconds": 0.003,
         "verified_tasks": 1
       },
       {
@@ -584,12 +584,12 @@
         "verified_tasks": 3
       }
     ],
-    "from": "2026-12-27T05:23:55Z",
+    "from": "2026-12-28T12:31:10Z",
     "p95_wait_seconds": 0.023,
     "pass_rate": 0.8,
     "rework_rate": 0.25,
     "stale_context_incidents": 0,
-    "to": "2026-12-27T09:23:55Z",
+    "to": "2026-12-28T16:31:10Z",
     "tokens": {
       "cache_read": 85200,
       "cache_write": 2400,
@@ -613,16 +613,16 @@
     "fairness_groups": [
       {
         "fairness_group": "data",
-        "p95_wait_seconds": 0.004,
+        "p95_wait_seconds": 0.003,
         "verified_tasks": 1
       }
     ],
-    "from": "2026-12-27T05:23:55Z",
-    "p95_wait_seconds": 0.004,
+    "from": "2026-12-28T12:31:10Z",
+    "p95_wait_seconds": 0.003,
     "pass_rate": 1,
     "rework_rate": 0,
     "stale_context_incidents": 0,
-    "to": "2026-12-27T09:23:55Z",
+    "to": "2026-12-28T16:31:10Z",
     "tokens": {
       "cache_read": 5000,
       "cache_write": 0,

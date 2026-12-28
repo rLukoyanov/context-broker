@@ -12,7 +12,7 @@
 === RUN   TestMapItemFieldMapDefaultsAndAutoID
 --- PASS: TestMapItemFieldMapDefaultsAndAutoID (0.00s)
 PASS
-ok  	github.com/context-broker/context-broker/internal/adapters	1.782s
+ok  	github.com/context-broker/context-broker/internal/adapters	1.392s
 ?   	github.com/context-broker/context-broker/internal/apperr	[no test files]
 ?   	github.com/context-broker/context-broker/internal/config	[no test files]
 ?   	github.com/context-broker/context-broker/internal/db	[no test files]
@@ -29,67 +29,74 @@ ok  	github.com/context-broker/context-broker/internal/adapters	1.782s
 === RUN   TestScoringFallback
 --- PASS: TestScoringFallback (0.00s)
 PASS
-ok  	github.com/context-broker/context-broker/internal/domain	1.448s
+ok  	github.com/context-broker/context-broker/internal/domain	1.686s
 === RUN   TestHTTPPushAdapterUpsertLifecycle
---- PASS: TestHTTPPushAdapterUpsertLifecycle (0.12s)
+--- PASS: TestHTTPPushAdapterUpsertLifecycle (0.17s)
 === RUN   TestHTTPPullAdapterImportsFeedAndManagerStatus
-2026/12/27 11:23:41 INFO adapter started adapter=tracker-http source=tracker pool_id=pool_681adb4bbf57c684 url=http://127.0.0.1:56267/feed interval_seconds=1
-2026/12/27 11:23:41 WARN adapter poll completed with rejected items adapter=tracker-http fetched=2 failed=1
---- PASS: TestHTTPPullAdapterImportsFeedAndManagerStatus (0.09s)
+2026/12/28 18:30:56 INFO adapter started adapter=tracker-http source=tracker pool_id=pool_97b59f81a74b7918 url=http://127.0.0.1:52169/feed interval_seconds=1
+2026/12/28 18:30:56 WARN adapter poll completed with rejected items adapter=tracker-http fetched=2 failed=1
+--- PASS: TestHTTPPullAdapterImportsFeedAndManagerStatus (0.10s)
 === RUN   TestIdempotencyConflictAndKeyMismatch
---- PASS: TestIdempotencyConflictAndKeyMismatch (0.08s)
+--- PASS: TestIdempotencyConflictAndKeyMismatch (0.10s)
 === RUN   TestCancelTaskRevokesLease
---- PASS: TestCancelTaskRevokesLease (0.07s)
+--- PASS: TestCancelTaskRevokesLease (0.09s)
 === RUN   TestArtifactVersionConflictAndMeta
---- PASS: TestArtifactVersionConflictAndMeta (0.03s)
+--- PASS: TestArtifactVersionConflictAndMeta (0.04s)
 === RUN   TestMetricsSummaryAggregatesCompletedAndFailedTasks
 --- PASS: TestMetricsSummaryAggregatesCompletedAndFailedTasks (0.13s)
 === RUN   TestAuthErrorsValidationAndIfMatch
 --- PASS: TestAuthErrorsValidationAndIfMatch (0.04s)
 === RUN   TestGetContextPinnedVersionDiffAndExcerpt
 --- PASS: TestGetContextPinnedVersionDiffAndExcerpt (0.07s)
+=== RUN   TestIngestTokenAndHooksTelemetryAdapter
+--- PASS: TestIngestTokenAndHooksTelemetryAdapter (0.09s)
 === RUN   TestLeaseIdempotencyEvidenceAndReplay
---- PASS: TestLeaseIdempotencyEvidenceAndReplay (0.09s)
+--- PASS: TestLeaseIdempotencyEvidenceAndReplay (0.07s)
 === RUN   TestHeartbeatCapsAtMaxExpires
---- PASS: TestHeartbeatCapsAtMaxExpires (0.05s)
+--- PASS: TestHeartbeatCapsAtMaxExpires (0.04s)
 === RUN   TestSweeperExpiresLeaseAndFencesNextAttempt
---- PASS: TestSweeperExpiresLeaseAndFencesNextAttempt (1.26s)
+--- PASS: TestSweeperExpiresLeaseAndFencesNextAttempt (1.23s)
 === RUN   TestFailRetriesMechanicalSameSessionAndAvoidsAfterApproach
---- PASS: TestFailRetriesMechanicalSameSessionAndAvoidsAfterApproach (0.15s)
+--- PASS: TestFailRetriesMechanicalSameSessionAndAvoidsAfterApproach (0.09s)
 === RUN   TestReleaseDoesNotCountAsFailureAndFailsAfterTooMany
---- PASS: TestReleaseDoesNotCountAsFailureAndFailsAfterTooMany (0.09s)
+--- PASS: TestReleaseDoesNotCountAsFailureAndFailsAfterTooMany (0.11s)
 === RUN   TestExternalVerificationFlow
---- PASS: TestExternalVerificationFlow (0.13s)
+--- PASS: TestExternalVerificationFlow (0.18s)
 === RUN   TestMCPToolsetAndFullWorkflow
---- PASS: TestMCPToolsetAndFullWorkflow (0.16s)
+--- PASS: TestMCPToolsetAndFullWorkflow (0.19s)
 === RUN   TestMCPRejectsMissingAndAdminTokens
 --- PASS: TestMCPRejectsMissingAndAdminTokens (0.01s)
 === RUN   TestSchedulerPrefersHotLowDeltaThenLeaseLimit
---- PASS: TestSchedulerPrefersHotLowDeltaThenLeaseLimit (0.04s)
+--- PASS: TestSchedulerPrefersHotLowDeltaThenLeaseLimit (0.10s)
 === RUN   TestSchedulerLocalityGateFallsBackToPriority
---- PASS: TestSchedulerLocalityGateFallsBackToPriority (0.03s)
+--- PASS: TestSchedulerLocalityGateFallsBackToPriority (0.07s)
 === RUN   TestSchedulerLongPollWakesOnTaskCreation
 --- PASS: TestSchedulerLongPollWakesOnTaskCreation (0.35s)
 === RUN   TestSchedulerWaitTimeoutReturnsNoTask
---- PASS: TestSchedulerWaitTimeoutReturnsNoTask (1.05s)
+--- PASS: TestSchedulerWaitTimeoutReturnsNoTask (1.04s)
 === RUN   TestSchedulerSerializesWriteScopesAndReleasesLocks
---- PASS: TestSchedulerSerializesWriteScopesAndReleasesLocks (0.14s)
+--- PASS: TestSchedulerSerializesWriteScopesAndReleasesLocks (0.08s)
 === RUN   TestSchedulerMustRefreshOutdatedVersionAndInvalidatesOnCompletion
---- PASS: TestSchedulerMustRefreshOutdatedVersionAndInvalidatesOnCompletion (0.09s)
+--- PASS: TestSchedulerMustRefreshOutdatedVersionAndInvalidatesOnCompletion (0.05s)
 === RUN   TestIsolatesSessionTokensAndEnforcesArtifactACLs
---- PASS: TestIsolatesSessionTokensAndEnforcesArtifactACLs (0.10s)
+--- PASS: TestIsolatesSessionTokensAndEnforcesArtifactACLs (0.06s)
 === RUN   TestManifestSourceRestrictionsAndRevisionChecks
---- PASS: TestManifestSourceRestrictionsAndRevisionChecks (0.08s)
+--- PASS: TestManifestSourceRestrictionsAndRevisionChecks (0.05s)
 === RUN   TestCloseSessionBlocksActiveLeaseAndRevokesOnRequest
---- PASS: TestCloseSessionBlocksActiveLeaseAndRevokesOnRequest (0.13s)
+--- PASS: TestCloseSessionBlocksActiveLeaseAndRevokesOnRequest (0.08s)
 === RUN   TestSessionBudgetExhausted
---- PASS: TestSessionBudgetExhausted (0.07s)
+--- PASS: TestSessionBudgetExhausted (0.04s)
 === RUN   TestDependenciesBlockUnblockAndRejectCycles
---- PASS: TestDependenciesBlockUnblockAndRejectCycles (0.12s)
+--- PASS: TestDependenciesBlockUnblockAndRejectCycles (0.06s)
 === RUN   TestStandaloneMCPHandlerAndSessionServer
---- PASS: TestStandaloneMCPHandlerAndSessionServer (0.15s)
+--- PASS: TestStandaloneMCPHandlerAndSessionServer (0.11s)
 PASS
-ok  	github.com/context-broker/context-broker/internal/httpapi	6.523s
+ok  	github.com/context-broker/context-broker/internal/httpapi	6.773s
 ?   	github.com/context-broker/context-broker/internal/notify	[no test files]
-?   	github.com/context-broker/context-broker/internal/service	[no test files]
+=== RUN   TestDeriveArtifactRef
+--- PASS: TestDeriveArtifactRef (0.00s)
+=== RUN   TestHookAndToolClassification
+--- PASS: TestHookAndToolClassification (0.00s)
+PASS
+ok  	github.com/context-broker/context-broker/internal/service	1.404s
 ?   	github.com/context-broker/context-broker/migrations	[no test files]

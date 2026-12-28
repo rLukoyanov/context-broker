@@ -68,7 +68,7 @@ func TestMain(m *testing.M) {
 	}
 	testCfg = config.Config{
 		Env: "test", Host: "127.0.0.1", Port: 0, DatabaseURL: testDBURL,
-		WorkspaceID: testWorkspace, AdminToken: testAdmin, LeaseSweepInterval: 5000, AutoMigrate: true,
+		WorkspaceID: testWorkspace, AdminToken: testAdmin, IngestToken: "cb_ing_test_token", LeaseSweepInterval: 5000, AutoMigrate: true,
 		ExpectedTurns: 6, ExpectedOutputTokens: 2500, RefreshTokenCap: 400,
 		Pricing: config.Pricing{InputPerMillionUSD: 3, OutputPerMillionUSD: 15, CacheReadPerMillionUSD: 0.3, CacheWritePerMillionUSD: 3.75},
 	}

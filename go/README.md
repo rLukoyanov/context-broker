@@ -1,6 +1,6 @@
 # Context Broker — Go implementation (MVP)
 
-Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач: HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры (см. раздел 2.9).
+Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач (HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры, раздел 2.9) и V1 hooks/gateway адаптер телеметрии с отдельным ingest-токеном (раздел 2.10).
 
 Go-сервис самодостаточен: для работы нужны только бинарник и PostgreSQL. Node.js/TypeScript в рантайме не используются.
 
@@ -47,6 +47,7 @@ go run ./cmd/context-broker
 | `CB_SESSION_TOKEN` / `CB_MCP_TOKEN` | — | Session-токен для stdio-транспорта `cmd/cb-mcp` (альтернатива флагу `-token`) |
 | `DATABASE_URL` | `postgres://context_broker:context_broker@localhost:54329/context_broker` | PostgreSQL |
 | `CB_ADMIN_TOKEN` | `cb_adm_dev_token_change_me` (в dev) | Bearer-токен control plane |
+| `CB_INGEST_TOKEN` | — | Опциональный V1 ingest-токен (`cb_ing_...`): только телеметрия (hooks-адаптер, manifest/context-events); не может брать задачи и менять lease |
 | `CB_WORKSPACE_ID` | `ws_default` | Рабочее пространство MVP (одно на инстанс) |
 | `CB_AUTO_MIGRATE` | `true` | Применять миграции при старте, если не `false` |
 | `LEASE_SWEEP_INTERVAL_MS` | `5000` | Период фонового sweeper истёкших lease |
@@ -79,10 +80,12 @@ migrations/            SQL схемы (//go:embed), раннер в internal/db
 internal/domain        чистые правила: типы/JSON-view, path-locks, context delta, scoring v0, compact-рендер
 internal/service       прикладной слой и транзакции: пулы, задачи, артефакты, сессии/манифест,
                        планировщик, lease/верификация, решения, usage, метрики, идемпотентность,
-                       upsert внешних задач (UpsertExternalTask / CancelExternalTask)
+                       upsert внешних задач (UpsertExternalTask / CancelExternalTask),
+                       hooks/gateway телеметрия (ProcessHooks)
 internal/adapters      адаптеры задач: конфиг pull-адаптеров, HTTP-поллер с field_map/defaults, Manager
-internal/httpapi       REST /v1, auth, строгая валидация JSON, ошибки, MCP Streamable HTTP /v1/mcp,
-                       HTTP push-адаптер /v1/adapters/http/* и статус /v1/adapters
+internal/httpapi       REST /v1, auth (admin/session/ingest), строгая валидация JSON, ошибки,
+                       MCP Streamable HTTP /v1/mcp, HTTP push-адаптер /v1/adapters/http/*,
+                       hooks-адаптер /v1/adapters/hooks/{sessionId} и статус /v1/adapters
 internal/notify        in-process notifier для long-poll next_task
 internal/config        env-конфиг
 internal/db            pgxpool, WithTx, embed-миграции с таблицей schema_migrations
@@ -185,6 +188,8 @@ blocked ──(все зависимости done)──▶ ready ──next_tas
 | `POST /v1/pools`, `GET /v1/pools`, `GET /v1/pools/{id}`, `PATCH /v1/pools/{id}` | admin | Пулы; PATCH требует `If-Match` (иначе `428 PRECONDITION_REQUIRED`), при несовпадении `412 REVISION_MISMATCH` |
 | `POST /v1/tasks`, `GET /v1/tasks`, `GET /v1/tasks/{id}`, `PATCH /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` | admin | Задачи; PATCH только для `blocked/ready` и с `If-Match`; фильтры списка `pool_id`, `status`, `capability`, `source`, `external_id`, `limit`, `cursor` |
 | `POST /v1/adapters/http/tasks`, `POST /v1/adapters/http/tasks/batch`, `POST /v1/adapters/http/tasks/cancel`, `GET /v1/adapters` | admin | HTTP push-адаптер задач, отмена внешней задачи, статус настроенных pull-адаптеров (раздел 2.9) |
+| `POST /v1/adapters/hooks/{sessionId}` | admin / ingest / владелец сессии | V1 hooks/gateway адаптер телеметрии: tool calls, usage, compaction → манифест и usage (раздел 2.10) |
+| `GET/PUT /v1/sessions/{id}/context-manifest`, `POST /v1/sessions/{id}/context-events` | admin / ingest (телеметрия) / владелец | Ingest-токен допущен только к телеметрии; source `gateway/hooks/sdk` разрешён только admin/ingest |
 | `POST /v1/artifacts/versions`, `GET /v1/artifacts/{id}`, `GET /v1/artifacts/{id}/versions/{version}` | admin | Регистрация версий, метаданные (без content) |
 | `POST /v1/sessions`, `GET /v1/sessions/{id}`, `PATCH /v1/sessions/{id}`, `POST /v1/sessions/{id}/close` | admin (GET — владелец/admin) | Сессии; `frame` нельзя менять после первого lease (`409 FRAME_LOCKED`); `close` поддерживает `revoke_leases` |
 | `POST /v1/tasks/{id}/verifications` | admin | `passed`/`failed` для `verification_pending` |
@@ -375,6 +380,51 @@ Pull-адаптеры описываются JSON-файлом (`CB_ADAPTERS_FIL
 
 Расширение под конкретные системы (Jira, Linear, GitHub Issues, Sentry) сводится к реализации интерфейса `adapters.Source` (`Name()`, `PollOnce(ctx)`) или внешнему конвертеру, который присылает нормализованные задачи на push-эндпоинт; ядро планировщика и lease при этом не меняется.
 
+### 2.10. V1 hooks/gateway адаптер телеметрии и ingest-токен
+
+Чтобы манифест и usage обновлялись автоматически по мере работы агента (как в целевом V1), добавлены:
+
+- **Ingest-токен** `CB_INGEST_TOKEN` (`cb_ing_...`): отдельный Bearer-токен, который умеет **только телеметрию** — `POST /v1/adapters/hooks/{sessionId}`, `GET/PUT /v1/sessions/{id}/context-manifest` и `POST /v1/sessions/{id}/context-events`. Он не может вызывать `next_task`, lease-операции, `context`, control plane или `GET /v1/adapters` (там `403`), и может писать source `gateway`/`hooks`/`sdk` (в отличие от session-токена). Если `CB_INGEST_TOKEN` не задан, ingest-аутентификация выключена. Токен должен отличаться от `CB_ADMIN_TOKEN`.
+- **Hooks-адаптер** `POST /v1/adapters/hooks/{sessionId}`: принимает нормализованные события хуков harness/gateway и сам переводит их в `context-events`:
+
+```bash
+curl -X POST http://127.0.0.1:8787/v1/adapters/hooks/$SESSION_ID \
+  -H "Authorization: Bearer $CB_INGEST_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "source": "hooks",
+    "repo_ref": "repo://shop/",
+    "repo_root": "/workspace/shop",
+    "events": [
+      {"hook": "PostToolUse", "tool": "Read", "file_path": "/workspace/shop/foo.go", "tokens": 1800, "cache_state": "hot"},
+      {"hook": "post_tool_use", "tool": "Edit", "file_path": "/workspace/shop/foo.go"},
+      {"hook": "Stop", "usage": {"uncached_input_tokens": 1000, "cache_read_input_tokens": 5000, "output_tokens": 200}},
+      {"hook": "PreCompact", "retained_artifact_ids": ["art_foo"]}
+    ]
+  }'
+# → 200 {"accepted":4,"applied_events":4,"ignored":0,"unmatched":0,"source":"hooks",
+#        "mapped":{"artifacts_seen":1,"artifacts_written":1,"usage":1,"compaction":1,...},
+#        "manifest_revision":2,"estimated_cost_usd":0.0075,"budget_spent_usd":0.0075}
+```
+
+Маппинг событий:
+
+| Hook (нормализуется: `PostToolUse` == `post_tool_use` == `post-tool-use`) | Действие |
+|---|---|
+| `post_tool_use`, `tool_use`, `tool_result` + read-инструмент (`Read`, `read_file`, `view`, `grep`, ...) | `artifacts_seen`: артефакт становится `in_context`, cache_state по умолчанию `warm` (можно передать `hot/warm/cold/unknown`), токены из события или `size_tokens`; у trusted ingest confidence 0.6 |
+| `post_tool_use` + write/edit-инструмент (`Edit`, `Write`, `MultiEdit`, `apply_patch`, ...) | `artifact_written`: запись манифеста становится `unknown`/`cold`/confidence 0 — старый контекст больше не считается актуальным |
+| `artifact_written`, `artifact_evicted`, `artifacts_seen` | явные события без классификации инструмента |
+| `PreCompact`, `compaction` | `compaction` с `retained_artifact_ids` (если поле не задано — весь манифест становится `unknown/cold`; `[]` — тоже всё) |
+| `reset`, `context_reset` | `reset`: весь манифест `unknown/cold`, `used_tokens=0` |
+| `usage`, `Stop`, `SessionEnd`, `gateway_response` с полем `usage` | `usage`-событие (стоимость по тарифам, обновление бюджета); без `usage` — `ignored` |
+| `PreToolUse` и неизвестные хуки | `ignored` (не меняют манифест и не двигают revision) |
+
+Правила:
+- **Определение артефакта.** Явные `artifact_id` / `artifact_ref` в событии или `file_path`, смапленный через `repo_root` + `repo_ref` (абсолютный путь вне `repo_root` не маппится). Если файл не найден среди артефактов — событие учитывается в `unmatched`; если у события вообще нет локации (например, `Bash`) — в `ignored`. Полезно для отладки: `unmatched > 0` значит, что инструмент работал с файлом, которого нет в реестре артефактов.
+- **Action override.** В событии можно указать `"action": "seen|written|evicted"` и не полагаться на эвристику по имени инструмента.
+- **Доверие.** Admin/ingest-токен может заявлять `hooks|gateway|sdk` (и тогда cache confidence = 0.6). Session-токен может обращаться к адаптеру только для своей сессии, но его события принудительно понижаются до `self_report` (confidence 0.4; hot-контекст не даёт `AFFINITY_HOT`, только `AFFINITY_FRESH`). Чужая сессия → `403`.
+- **Один батч — одна ревизия.** Как и `context-events`, пачка событий увеличивает `manifest_revision` на 1 (только если были применённые события). Если все события `ignored`/`unmatched`, ревизия не меняется.
+- **Совместимость с Claude Code / OpenHands / своим gateway.** Достаточно настроить хук на POST в `/v1/adapters/hooks/{sessionId}` и передавать имя инструмента, `file_path` и (опционально) usage — либо отправлять уже нормализованные события `usage`/`compaction`/`reset`. Пример payload выше покрывает основной цикл: чтение → запись → usage → компакция.
+
 ---
 
 ## 3. Тесты и результаты
@@ -385,7 +435,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 38 тестов:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 41 тест:
 
 - `internal/domain/scoring_test.go` (6): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback.
 - `internal/httpapi/scheduler_test.go` (6): hot vs cold + lease limit; locality gate fallback; long-poll с пробуждением; `WAIT_TIMEOUT`; сериализация write scope и освобождение после release; `must_refresh` и инвалидация манифеста после complete.
@@ -397,6 +447,8 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
 - `internal/adapters/adapters_test.go` (4): дефолты и валидация конфига pull-адаптеров, загрузка inline/файла, разрешение путей `field_map` (включая индексы массивов), маппинг элемента фида с `defaults`, авто-`external_id` и числовыми ID.
 - `internal/httpapi/adapters_test.go` (2): HTTP push — создание/обновление по `(source, external_id)`, независимость источников, `unchanged` для leased/cancelled без перезаписи, внешняя отмена с отзывом lease, валидация/авторизация, батч с частичными ошибками, `GET /v1/adapters`; HTTP pull — импорт фида с `field_map`/`defaults`, идемпотентный повторный опрос без revision bump, устойчивость к битому элементу, ошибка авторизации у источника, фоновый `Manager` и статус адаптера через `GET /v1/adapters`.
+- `internal/service/hooks_test.go` (2): маппинг `file_path + repo_root + repo_ref` → ref артефакта (включая Windows-пути, относительные пути, пути вне checkout) и классификация хостов/инструментов (`PostToolUse`/`post_tool_use`, read/write/edit, action override).
+- `internal/httpapi/hooks_test.go` (1): ingest-токен (доступ только к телеметрии, `403` на `next_task`/пулы/`context`), hooks-адаптер (Read → `artifacts_seen`, Edit → `artifact_written`, usage → бюджет, `PreCompact` → `compaction`, `ignored`/`unmatched`), доверие источников (ingest `hooks`/`gateway` vs session `self_report` с confidence 0.4 и `AFFINITY_FRESH` вместо `AFFINITY_HOT`), изоляция сессий и валидация.
 
 Артефакты прогона лежат в `../results`:
 
@@ -424,6 +476,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - **`POST /v1/pools/{id}` PATCH с `budget`:** объект `budget` заменяется целиком (как в TS), `monthly_limit_usd` без поля сбрасывается в `null`.
 - **Миграции:** Go-раннер записывает имена файлов (`0001_init.sql`), но распознаёт zero-padding алиасы (`001_init.sql`) в `schema_migrations`, поэтому одна БД может использоваться и TS-, и Go-сервером без повторного применения схемы.
 - **Метрики:** `stale_context_incidents` и `conflict_incidents` всегда `0` — заглушки контракта, как и в TS.
+- **Hooks/gateway адаптер и ingest-токен добавлены только в Go-версию** (в TS-эталоне их нет). Адаптер generic: эвристики распознавания инструментов покрывают распространённые имена (`Read`, `Edit`, `Write`, `MultiEdit`, `apply_patch`, ...), для остальных инструментов используйте явные `action`/`artifact_*`; реальные метрики prompt cache провайдера по-прежнему не считываются (cache_state — заявленный хук), автоматической настройки хуков в Claude Code/OpenHands нет — хук настраивается на стороне harness.
 - **Адаптеры задач добавлены только в Go-версию** (в TS-эталоне их нет). Реализованы generic HTTP push и HTTP pull; специализированных коннекторов Jira/Linear/GitHub/Sentry и двусторонней синхронизации статусов (кроме `cancel` и обновления очереди) нет. Push-эндпоинты используют admin-токен (отдельного ingest-токена `cb_ing_` пока нет). Pull-адаптеры работают в процессе `cmd/context-broker`; при нескольких репликах они опрашивают источник параллельно (это безопасно благодаря upsert по `(source, external_id)`, но создаёт лишние запросы). Автоматической отмены задач, исчезнувших из фида, нет — для этого нужно явно вызвать `POST /v1/adapters/http/tasks/cancel`.
 - **Не входит в MVP** (согласно промпту): UI/дашборд, batch-планировщик, ML/bandit, handoff/retire, prefetch, OAuth/SSO, перенос `eval/` и `pilot/` на Go.
 
@@ -448,6 +501,7 @@ go/
 │   └── cb-report/              # демо-сценарий и графики
 └── internal/
     ├── adapters/               # Source, HTTPConfig, HTTPPoller, Manager (pull-адаптеры)
+    ├── service/hooks.go        # ProcessHooks: hooks/gateway телеметрия → context events/usage
     ├── apperr/                 # коды и HTTP-статусы ошибок, JSON-конверт
     ├── config/                 # env-конфиг
     ├── db/                     # пул, транзакции, миграции

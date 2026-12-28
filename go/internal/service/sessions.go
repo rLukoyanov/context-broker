@@ -363,7 +363,7 @@ func (s *Service) CloseSession(ctx context.Context, auth *Auth, sessionID string
 }
 
 func (s *Service) GetManifest(ctx context.Context, auth *Auth, sessionID string) (*domain.ManifestView, error) {
-	if err := AssertSessionAccess(auth, sessionID); err != nil {
+	if err := AssertTelemetryAccess(auth, sessionID); err != nil {
 		return nil, err
 	}
 	session, err := getSession(ctx, s.DB, auth.WorkspaceID, sessionID, false)
@@ -388,7 +388,7 @@ func (s *Service) GetManifest(ctx context.Context, auth *Auth, sessionID string)
 // PutManifest replaces the session manifest if base_revision matches.
 // Session tokens may not claim trusted gateway/hooks/sdk sources.
 func (s *Service) PutManifest(ctx context.Context, auth *Auth, sessionID string, in domain.ManifestPutInput) (map[string]any, error) {
-	if err := AssertSessionAccess(auth, sessionID); err != nil {
+	if err := AssertTelemetryAccess(auth, sessionID); err != nil {
 		return nil, err
 	}
 	source := "snapshot"
@@ -456,7 +456,7 @@ func (s *Service) PutManifest(ctx context.Context, auth *Auth, sessionID string,
 // ApplyContextEvents applies telemetry/context events to a session manifest
 // and usage ledger. Every batch advances manifest_revision.
 func (s *Service) ApplyContextEvents(ctx context.Context, auth *Auth, sessionID string, in domain.ContextEventsInput, sourceOverride string) (map[string]any, error) {
-	if err := AssertSessionAccess(auth, sessionID); err != nil {
+	if err := AssertTelemetryAccess(auth, sessionID); err != nil {
 		return nil, err
 	}
 	var out map[string]any
@@ -489,7 +489,7 @@ func (s *Service) ApplyContextEvents(ctx context.Context, auth *Auth, sessionID 
 					}
 					confidence := 0.0
 					if item.CacheState != nil {
-						if auth.Type == "admin" {
+						if auth.IsTrustedTelemetry() {
 							confidence = 0.6
 						} else {
 							confidence = 0.4
@@ -533,6 +533,21 @@ func (s *Service) ApplyContextEvents(ctx context.Context, auth *Auth, sessionID 
 					}
 				}
 				manifestChanged = true
+			case "artifact_written":
+				// Internal event emitted by the hooks adapter after an edit/write
+				// tool call: cached context for the written artifact is no longer
+				// trustworthy, so its manifest entry becomes unknown/cold.
+				for _, item := range event.Artifacts {
+					tag, err := tx.Exec(ctx, `UPDATE session_manifest_entries
+						SET state='unknown', cache_state='cold', cache_confidence=0
+						WHERE session_id=$1 AND artifact_id=$2`, sessionID, item.ArtifactID)
+					if err != nil {
+						return err
+					}
+					if tag.RowsAffected() > 0 {
+						manifestChanged = true
+					}
+				}
 			case "reset":
 				if _, err := tx.Exec(ctx, "UPDATE session_manifest_entries SET state='unknown', cache_state='cold', cache_confidence=0 WHERE session_id=$1", sessionID); err != nil {
 					return err
@@ -560,7 +575,7 @@ func (s *Service) ApplyContextEvents(ctx context.Context, auth *Auth, sessionID 
 				}
 				source := sourceOverride
 				if source == "" {
-					if auth.Type == "admin" {
+					if auth.IsTrustedTelemetry() {
 						source = "hooks"
 					} else {
 						source = "context_events"
@@ -577,7 +592,7 @@ func (s *Service) ApplyContextEvents(ctx context.Context, auth *Auth, sessionID 
 		}
 		newSource := sourceOverride
 		if newSource == "" {
-			if auth.Type == "admin" {
+			if auth.IsTrustedTelemetry() {
 				newSource = "hooks"
 			} else {
 				newSource = "self_report"
