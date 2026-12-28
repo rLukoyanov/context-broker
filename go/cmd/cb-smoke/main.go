@@ -41,6 +41,7 @@ func main() {
 		fail("migrate", err)
 	}
 	svc := service.New(pool, cfg, nil)
+	defer svc.Close()
 	server := httptest.NewServer((&httpapi.App{Svc: svc, Cfg: cfg}).Handler())
 	defer server.Close()
 	// The MCP client below talks to the standalone MCP handler (the same one

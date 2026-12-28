@@ -78,6 +78,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	testServer.Close()
+	testSvc.Close()
 	testPoolDB.Close()
 	os.Exit(code)
 }

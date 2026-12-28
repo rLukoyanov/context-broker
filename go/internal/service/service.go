@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,48 @@ type Service struct {
 	DB       *pgxpool.Pool
 	Cfg      config.Config
 	Notifier *notify.Notifier
+
+	// Idempotency advisory locks are held on connections from a dedicated
+	// pool, never from DB. Holding DB connections while fn() needs a DB
+	// connection caused pool-exhaustion deadlocks under concurrent requests.
+	lockOnce sync.Once
+	lockPool *pgxpool.Pool
+	lockErr  error
+}
+
+const idempotencyLockPoolMaxConns = 32
+
+// idempotencyPool lazily creates the dedicated connection pool used to hold
+// session-level advisory locks for idempotent runtime operations.
+func (s *Service) idempotencyPool() (*pgxpool.Pool, error) {
+	s.lockOnce.Do(func() {
+		if strings.TrimSpace(s.Cfg.DatabaseURL) == "" {
+			s.lockErr = fmt.Errorf("database url is required for the idempotency lock pool")
+			return
+		}
+		cfg, err := pgxpool.ParseConfig(s.Cfg.DatabaseURL)
+		if err != nil {
+			s.lockErr = fmt.Errorf("parse database url: %w", err)
+			return
+		}
+		cfg.MaxConns = idempotencyLockPoolMaxConns
+		pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+		if err != nil {
+			s.lockErr = err
+			return
+		}
+		s.lockPool = pool
+	})
+	return s.lockPool, s.lockErr
+}
+
+// Close releases auxiliary resources owned by the service (the idempotency
+// lock pool). The main DB pool is owned by the caller and must be closed
+// separately.
+func (s *Service) Close() {
+	if s.lockPool != nil {
+		s.lockPool.Close()
+	}
 }
 
 func New(db *pgxpool.Pool, cfg config.Config, n *notify.Notifier) *Service {
