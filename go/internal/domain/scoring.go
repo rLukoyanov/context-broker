@@ -282,6 +282,19 @@ type ScoreConfig struct {
 	ExpectedTurns        int
 	ExpectedOutputTokens int
 	Pricing              ScorePricing
+	// LearnedPSuccess, when set on a non-fallback candidate, blends an
+	// empirical beta-binomial success rate with the rule-based prior:
+	//   p = (successes + prior_strength * p_rule) / (trials + prior_strength)
+	// The scheduler only sets it when enough historical outcomes exist.
+	LearnedPSuccess *PSuccessObservation
+}
+
+// PSuccessObservation is the historical outcome summary for one bucket of
+// similar (pool, agent model, context size) tasks.
+type PSuccessObservation struct {
+	Successes     int
+	Trials        int
+	PriorStrength float64
 }
 
 type ScoreComponents struct {
@@ -364,6 +377,13 @@ func ScoreTask(task TaskRow, pool PoolRow, delta DeltaResult, useFallback bool, 
 	agingRatio := Clamp(boost/100, 0, 1)
 	value := valueBase * (1 + agingRatio)
 	pSuccess := Clamp(0.6+0.28*delta.Familiarity-0.06*float64(task.Failures), 0.1, 0.95)
+	learned := false
+	if cfg.LearnedPSuccess != nil && cfg.LearnedPSuccess.Trials > 0 && cfg.LearnedPSuccess.PriorStrength >= 0 {
+		obs := cfg.LearnedPSuccess
+		prior := pSuccess
+		pSuccess = Clamp((float64(obs.Successes)+obs.PriorStrength*prior)/(float64(obs.Trials)+obs.PriorStrength), 0.05, 0.98)
+		learned = true
+	}
 
 	newTokens := float64(delta.NewTokens)
 	inputCost := newTokens * pricing.InputPerMillionUSD / 1_000_000
@@ -386,6 +406,9 @@ func ScoreTask(task TaskRow, pool PoolRow, delta DeltaResult, useFallback bool, 
 	}
 	if delta.NewTokens <= 4000 {
 		reasons = append(reasons, "LOW_DELTA")
+	}
+	if learned {
+		reasons = append(reasons, "LEARNED_PSUCCESS")
 	}
 	if pSuccess >= 0.75 {
 		reasons = append(reasons, "SKILL_MATCH")

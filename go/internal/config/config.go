@@ -37,6 +37,7 @@ type Config struct {
 	RefreshTokenCap      int
 	Pricing              Pricing
 	Experiment           ExperimentConfig
+	LearnedPSuccess      LearnedPSuccessConfig
 }
 
 func Load() (Config, error) {
@@ -66,6 +67,11 @@ func Load() (Config, error) {
 			CacheWritePerMillionUSD: getFloatEnv("CB_PRICE_CACHE_WRITE_PER_MTOK", 3.75),
 		},
 	}
+	learned, err := ParseLearnedPSuccess(getEnv("CB_LEARNED_PSUCCESS", LearnedPSuccessOff), getFloatEnv("CB_LEARNED_PSUCCESS_PRIOR", 8.0), getIntEnv("CB_LEARNED_PSUCCESS_MIN_SAMPLES", 10))
+	if err != nil {
+		return cfg, err
+	}
+	cfg.LearnedPSuccess = learned
 	if cfg.Env == "production" {
 		if cfg.AdminToken == "" {
 			return cfg, fmt.Errorf("CB_ADMIN_TOKEN is required when NODE_ENV=production")

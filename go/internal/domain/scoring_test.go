@@ -191,3 +191,37 @@ func contains(list []string, item string) bool {
 	}
 	return false
 }
+
+func TestScoreTaskLearnedPSuccessBlendsAndFallbackIgnoresIt(t *testing.T) {
+	task := testTask(nil)
+	pool := testPool()
+	delta := DeltaResult{Familiarity: 0.9, RequiredCount: 1, NewTokens: 2000}
+	base := ScoreTask(task, pool, delta, false, testScoringConfig, testNow)
+	if base.Components == nil || contains(base.ReasonCodes, "LEARNED_PSUCCESS") {
+		t.Fatalf("base result=%+v", base)
+	}
+	pRule := Clamp(0.6+0.28*delta.Familiarity-0.06*float64(task.Failures), 0.1, 0.95)
+	cfg := testScoringConfig
+	cfg.LearnedPSuccess = &PSuccessObservation{Successes: 8, Trials: 10, PriorStrength: 4}
+	learned := ScoreTask(task, pool, delta, false, cfg, testNow)
+	wantP := (8.0 + 4.0*pRule) / (10.0 + 4.0)
+	if learned.Components == nil || !contains(learned.ReasonCodes, "LEARNED_PSUCCESS") {
+		t.Fatalf("learned result=%+v", learned)
+	}
+	if diff := learned.Components.PSuccess - wantP; diff > 0.0002 || diff < -0.0002 {
+		t.Fatalf("learned p_success=%v want %v", learned.Components.PSuccess, wantP)
+	}
+	// If historical success is worse than the rule prior, the blended score
+	// decreases; the learned model is not a one-way bonus.
+	cfg.LearnedPSuccess = &PSuccessObservation{Successes: 1, Trials: 10, PriorStrength: 4}
+	worse := ScoreTask(task, pool, delta, false, cfg, testNow)
+	if worse.Components.PSuccess >= base.Components.PSuccess || worse.Score >= base.Score {
+		t.Fatalf("worse history should lower p_success/score: base=%+v worse=%+v", base.Components, worse.Components)
+	}
+	// Fallback ranking (baseline/shadow/plain queue) ignores the learned model.
+	fallback := ScoreTask(task, pool, delta, true, cfg, testNow)
+	fallbackBase := ScoreTask(task, pool, delta, true, testScoringConfig, testNow)
+	if !fallback.Fallback || contains(fallback.ReasonCodes, "LEARNED_PSUCCESS") || fallback.Score != fallbackBase.Score {
+		t.Fatalf("fallback should ignore learned p_success: %+v want %+v", fallback, fallbackBase)
+	}
+}

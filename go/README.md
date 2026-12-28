@@ -59,6 +59,9 @@ go run ./cmd/context-broker
 | `CB_PRICE_CACHE_READ_PER_MTOK` | `0.3` | $/1M cache read |
 | `CB_PRICE_CACHE_WRITE_PER_MTOK` | `3.75` | $/1M cache write |
 | `CB_EXPERIMENT_CONFIG` | — | JSON-конфиг автоматического A/B-эксперимента (`scheduler_policy="auto"`) и guardrail-порогов (раздел 2.14) |
+| `CB_LEARNED_PSUCCESS` | `off` | `off` или `blend`: эмпирическая модель p_success (FR-59, раздел 2.3.1) |
+| `CB_LEARNED_PSUCCESS_PRIOR` | `8` | Сила сглаживания к rule-based prior (beta-binomial) |
+| `CB_LEARNED_PSUCCESS_MIN_SAMPLES` | `10` | Минимум исторических исходов в bucket, чтобы blend применялся |
 | `CB_ADAPTERS_FILE` | — | Путь к JSON-файлу с pull-адаптерами (см. `adapters.example.json` и раздел 2.9) |
 | `CB_ADAPTERS_JSON` | — | Inline JSON с pull-адаптерами; имеет приоритет над `CB_ADAPTERS_FILE` |
 | `CB_ALLOWED_HOSTS`, `CB_ALLOWED_ORIGINS` | — | Загружаются в конфиг; в MVP не применяются (см. отличия) |
@@ -158,6 +161,26 @@ blocked ──(все зависимости done)──▶ ready ──next_tas
 12. **Long-poll.** Если задача не выдана и причина `waitable`, `next_task` ждёт до `wait_seconds` (default 25, max 25, 0 — сразу), периодически просыпаясь до 250 мс; после таймаута пишет decision `no_task` с `WAIT_TIMEOUT` + базовыми причинами. Ответ всегда `200` с `result: "no_task"`, `retry_after_ms: 5000`.
 13. **`peek_next`** выполняет ту же оценку под тем же advisory lock, но ничего не меняет и пишет decision `result=preview` с `chosen=false`.
 
+#### 2.3.1. Эмпирическая модель `p_success` (FR-59)
+
+По умолчанию scoring v0 использует правило `p_success = clamp(0.6 + 0.28*familiarity - 0.06*failures, 0.1, 0.95)`. Дополнительно можно включить безопасный blend с историей исходов задач:
+
+```bash
+export CB_LEARNED_PSUCCESS=blend           # off (default) | blend
+export CB_LEARNED_PSUCCESS_PRIOR=8         # сила сглаживания к правилу
+export CB_LEARNED_PSUCCESS_MIN_SAMPLES=10  # минимум исходов в bucket
+```
+
+Как устроено:
+- **Bucket.** История группируется по `(pool_id, provider/model агента, размер context_needs)`; размер контекста — `none` (0), `small` (1–2), `large` (3+). Модель намеренно маленькая и объяснимая: для каждого bucket видны `successes`, `trials` и `empirical_success_rate`.
+- **Исходы.** Для каждой терминальной задачи (`done` — успех, `failed` — провал) берётся сессия её последнего `completed`/`failed` lease; повторные попытки не раздувают выборку.
+- **Blend.** Если в bucket набралось `trials >= min_samples`, для не-fallback кандидатов считается
+  `p_success = (successes + prior * p_rule) / (trials + prior)` (beta-binomial сжатие к правилу), результат ограничивается `[0.05, 0.98]`, а в `reason_codes` добавляется `LEARNED_PSUCCESS`. `p_success`, `cost_rework_usd` и `score` в decision log пересчитываются с учётом blend. Если история хуже правила — score снижается; модель не является односторонним бонусом.
+- **Безопасность.** Fallback-ранжирование (baseline/shadow, locality gate, пустой манифест, задача без обязательного контекста) модель не использует. При `off` (default) поведение scoring v0 и существующих тестов не меняется.
+- **Наблюдение.** `GET /v1/metrics/p-success-model` (admin, опционально `?pool_id=...`) возвращает `mode`, `prior_strength`, `min_samples` и `buckets[]`: `pool_id`, `model`, `context_bucket`, `successes`, `trials`, `empirical_success_rate`, `eligible` (`trials >= min_samples`). Эндпоинт работает и при `mode=off`, чтобы сначала оценить объём данных.
+
+Ограничения: это bucket-эмпирика с байесовским сглаживанием, а не обученный ranked model/contextual bandit; исследования (exploration) и per-task features (familiarity, cache confidence, write scope, SLA) в модель не входят; при малом числе исходов (< `min_samples`) действует чистое правило. Для безопасного включения рекомендуется сначала сравнить `GET /v1/metrics/p-success-model` и shadow/A/B-метрики.
+
 ### 2.4. Контекст, артефакты и манифест
 
 - Артефакт имеет `ref`, `kind`, `current_version`, `size_tokens`, `acl`, `trust`, `metadata`. Версии хранятся в `artifact_versions` (content/content_uri/content_type/trust). Повторная регистрация той же версии с тем же содержимым/размером идемпотентна; с другим содержимым/метаданными → `409 ARTIFACT_VERSION_CONFLICT`; новая версия обновляет `current_version`, `size_tokens`, `trust`, опционально `acl`/`metadata`, `revision+1`.
@@ -201,6 +224,7 @@ blocked ──(все зависимости done)──▶ ready ──next_tas
 | `GET /v1/decisions/{id}`, `GET /v1/sessions/{id}/decisions` | владелец/admin | Decision log; содержит `policy_mode` и (в shadow) `recommendation` |
 | `GET /v1/metrics/summary` | admin | Сводка метрик |
 | `GET /v1/metrics/experiments` | admin | Сравнение групп `context` / `baseline` / `shadow`: CVT, pass/rework rate, токены, wait, решения и agreement рекомендаций (раздел 2.13) |
+| `GET /v1/metrics/p-success-model` | admin | Bucket-статистика эмпирической модели p_success (pool × model × context bucket): successes/trials/eligible и настройки blend (раздел 2.3.1) |
 | `GET /v1/experiments/status` | admin | Состояние A/B-эксперимента: guardrail-проверки, `allowed`, `breached`, метрики control/treatment и счётчики `assignment_source` (раздел 2.14) |
 | `POST /v1/batch-planner/plan` | admin | Глобальный план «следующей волны»: назначение ready-задач сессиям (greedy + локальный поиск), preview без создания lease (раздел 2.15) |
 | `POST /v1/sessions/{sessionId}/handoff` | admin или токен этой сессии | Handoff-пакет состояния + (по умолчанию) новая сессия-преемник и закрытие исходной; активные lease блокируют до `revoke_leases=true` (раздел 2.17) |
@@ -851,9 +875,11 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 64 теста:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 67 тестов:
 
-- `internal/domain/scoring_test.go` (6): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback.
+- `internal/domain/scoring_test.go` (7): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback; blend эмпирического `p_success` (формула, снижение при плохой истории, игнорирование в fallback).
+- `internal/config/learning_test.go` (1): `ParseLearnedPSuccess` — дефолты, blend, невалидные mode/prior/min_samples.
+- `internal/httpapi/learning_test.go` (1): после 10 исходов (8 done / 2 failed) в bucket `(pool, anthropic/claude-test, small)` `GET /v1/metrics/p-success-model` отдаёт bucket с `eligible=true`; следующий `next_task` получает `LEARNED_PSUCCESS` и пересчитанный `p_success` в decision log; фильтр по пулу, `403` для session-токена.
 - `internal/httpapi/scheduler_test.go` (6): hot vs cold + lease limit; locality gate fallback; long-poll с пробуждением; `WAIT_TIMEOUT`; сериализация write scope и освобождение после release; `must_refresh` и инвалидация манифеста после complete.
 - `internal/httpapi/leases_test.go` (6): идемпотентный replay `next_task`/`complete_task`; evidence и `LEASE_NOT_ACTIVE`; heartbeat cap; sweeper + `LEASE_EXPIRED` + новый fencing token; mechanical/approach retry и `max_failures`; release и `TOO_MANY_RELEASES`; external verification (submitted → passed/failed, requeue, `VERIFICATION_NOT_PENDING`).
 - `internal/httpapi/context_test.go` (1): pinned-версия, явная версия, diff, excerpt, обязательный `since_version`.
@@ -903,6 +929,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - **`POST /v1/pools/{id}` PATCH с `budget`:** объект `budget` заменяется целиком (как в TS), `monthly_limit_usd` без поля сбрасывается в `null`.
 - **Миграции:** Go-раннер записывает имена файлов (`0001_init.sql`), но распознаёт zero-padding алиасы (`001_init.sql`) в `schema_migrations`, поэтому одна БД может использоваться и TS-, и Go-сервером без повторного применения схемы.
 - **Метрики:** `stale_context_incidents` и `conflict_incidents` всегда `0` — заглушки контракта, как и в TS.
+- **Эмпирическая модель p_success (FR-59) добавлена только в Go-версию**: bucket-статистика с beta-binomial сжатием к правилу, по умолчанию `off`; ranked model/contextual bandit и exploration не реализованы.
 - **Shadow / baseline политики, отчёт эксперимента и auto A/B с guardrails добавлены только в Go-версию** (в TS-эталоне их нет). Auto-разбиение включается только явным `scheduler_policy="auto"` и `CB_EXPERIMENT_CONFIG`; ramp-расписания и последовательных статтестов нет, guardrail-пороги применяются к последнему окну и влияют только на новые auto-сессии (явные `context`-сессии не блокируются). В shadow-режиме рекомендация не возвращается агенту в `next_task`, только в decision log и `GET /v1/metrics/experiments`; рекомендованные/выданные задачи в отчёте оцениваются по их текущему статусу (`done`/нет), а не по моменту завершения внутри окна.
 - **Batch-планировщик добавлен только в Go-версию** (в TS-эталоне его нет). Это preview-эвристика (greedy + локальный поиск) на одну «волну» (одна задача на сессию), без резервирования/apply и без интеграции в `next_task`; точный min-cost flow/CP-SAT не реализован.
 - **Handoff/retire добавлен в Go-версию** (в TS-эталоне его нет): пакет — компактное состояние (frame, версии артефактов, последние задачи, бюджет, заметки/ссылки), без сжатия диалога и без LLM-саммари; автозапуск по заполнению контекста не реализован.
