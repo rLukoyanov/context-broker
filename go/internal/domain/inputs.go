@@ -404,3 +404,11 @@ type TaskProfileInput struct {
 	MinConfidence *float64 `json:"min_confidence,omitempty"`
 	MaxDepth      *int     `json:"max_depth,omitempty"`
 }
+
+// BatchPlanInput is the body of POST /v1/batch-planner/plan.
+type BatchPlanInput struct {
+	PoolIDs     []string `json:"pool_ids,omitempty"`
+	SessionIDs  []string `json:"session_ids,omitempty"`
+	MaxSessions *int     `json:"max_sessions,omitempty"`
+	MaxTasks    *int     `json:"max_tasks,omitempty"`
+}
