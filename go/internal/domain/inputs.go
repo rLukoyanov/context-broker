@@ -405,6 +405,14 @@ type TaskProfileInput struct {
 	MaxDepth      *int     `json:"max_depth,omitempty"`
 }
 
+// BatchPlanInput is the body of POST /v1/batch-planner/plan.
+type BatchPlanInput struct {
+	PoolIDs     []string `json:"pool_ids,omitempty"`
+	SessionIDs  []string `json:"session_ids,omitempty"`
+	MaxSessions *int     `json:"max_sessions,omitempty"`
+	MaxTasks    *int     `json:"max_tasks,omitempty"`
+}
+
 // HandoffInput is the body of POST /v1/sessions/{sessionId}/handoff.
 // Defaults: retire_source=true, create_session=true, carry_manifest=false.
 type HandoffInput struct {

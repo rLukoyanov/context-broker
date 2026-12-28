@@ -1,6 +1,6 @@
 # Context Broker — Go implementation (MVP)
 
-Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач (HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры, раздел 2.9) V1 hooks/gateway адаптер телеметрии с отдельным ingest-токеном (раздел 2.10) граф кода с автопрофилем `context_needs` (раздел 2.11) shadow/baseline политики (раздел 2.12), отчёт эксперимента (2.13) автоматическое A/B-разбиение с guardrail-порогами (2.14) и handoff/retire с версионируемыми пакетами состояния сессии (2.17).
+Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач (HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры, раздел 2.9) V1 hooks/gateway адаптер телеметрии с отдельным ingest-токеном (раздел 2.10) граф кода с автопрофилем `context_needs` (раздел 2.11) shadow/baseline политики (раздел 2.12), отчёт эксперимента (2.13) автоматическое A/B-разбиение с guardrail-порогами (2.14), batch-планировщик (2.15), встроенный read-only dashboard (2.16) и handoff/retire с версионируемыми пакетами состояния сессии (2.17).
 
 Go-сервис самодостаточен: для работы нужны только бинарник и PostgreSQL. Node.js/TypeScript в рантайме не используются.
 
@@ -202,6 +202,7 @@ blocked ──(все зависимости done)──▶ ready ──next_tas
 | `GET /v1/metrics/summary` | admin | Сводка метрик |
 | `GET /v1/metrics/experiments` | admin | Сравнение групп `context` / `baseline` / `shadow`: CVT, pass/rework rate, токены, wait, решения и agreement рекомендаций (раздел 2.13) |
 | `GET /v1/experiments/status` | admin | Состояние A/B-эксперимента: guardrail-проверки, `allowed`, `breached`, метрики control/treatment и счётчики `assignment_source` (раздел 2.14) |
+| `POST /v1/batch-planner/plan` | admin | Глобальный план «следующей волны»: назначение ready-задач сессиям (greedy + локальный поиск), preview без создания lease (раздел 2.15) |
 | `POST /v1/sessions/{sessionId}/handoff` | admin или токен этой сессии | Handoff-пакет состояния + (по умолчанию) новая сессия-преемник и закрытие исходной; активные lease блокируют до `revoke_leases=true` (раздел 2.17) |
 | `GET /v1/handoffs/{handoffId}` | admin или токен source/replacement сессии | Сохранённый handoff-пакет (раздел 2.17) |
 | `POST /v1/sessions/{id}/next-task`, `POST /v1/sessions/{id}/peek-next` | владелец/admin | Планировщик (long-poll до 25с) |
@@ -661,6 +662,58 @@ curl http://127.0.0.1:8787/v1/experiments/status -H "Authorization: Bearer $CB_A
 
 Ограничения: ramping-расписания (постепенное увеличение доли treatment) и последовательных статистических тестов (CUPED/sequential testing) нет; guardrail-проверки — простые пороги по последнему окну; сессии, созданные явно с `context`, не блокируются guardrail-ом (он влияет только на auto-назначение).
 
+### 2.15. Batch-планировщик (`POST /v1/batch-planner/plan`)
+
+`next_task` жаден по построению: каждая сессия берёт лучшую задачу для себя в момент запроса. Batch-планировщик решает задачу глобально для «следующей волны»: какая сессия какую ready-задачу должна получить, чтобы максимизировать суммарный score с учётом контекста, способностей, лимитов и конфликтов.
+
+```bash
+curl -X POST http://127.0.0.1:8787/v1/batch-planner/plan \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"pool_ids":["pool_backend"],"max_sessions":50,"max_tasks":200}'
+```
+
+Запрос (все поля опциональны): `pool_ids` (ограничить пулы), `session_ids` (конкретные сессии; иначе все активные сессии workspace, до `max_sessions`), `max_sessions` (1..200, default 50), `max_tasks` (1..1000, default 200). Ответ:
+
+```json
+{
+  "generated_at": "2026-12-28T16:00:00Z",
+  "policy": "batch_local_search_v0",
+  "assignments": [
+    {
+      "session_id": "sess_a", "session_policy": "context",
+      "agent_key": "backend-agent", "agent_name": "backend-agent-1",
+      "task_id": "task_hot", "task_title": "Fix foo.go tests", "pool_id": "pool_backend",
+      "score": 31.319, "fallback": false,
+      "reason_codes": ["AFFINITY_HOT", "LOW_DELTA"],
+      "estimated_new_context_tokens": 2100, "estimated_cost_usd": 0.0065
+    },
+    {"session_id": "sess_b", "task_id": "task_cold", "score": 95.0, "fallback": true,
+     "reason_codes": ["FALLBACK_PRIORITY", "HIGH_VALUE"], "...": "..."}
+  ],
+  "summary": {
+    "sessions_considered": 2, "slots": 2, "tasks_considered": 2,
+    "assigned": 2, "unassigned_tasks": 0,
+    "greedy_score": 126.319, "optimized_score": 126.319,
+    "improvement": 0, "improvement_pct": 0,
+    "swaps": 0, "replacements": 0, "passes": 0
+  }
+}
+```
+
+Как работает:
+
+1. **Кандидаты.** Активные сессии (или `session_ids`), у которых есть хотя бы один пул с оставшейся ёмкостью: пул включён, подходит агенту по capability/model, `per_session_max_leases` и `max_active_leases` не исчерпаны; сессии с исчерпанным `hard_limit` бюджетом пропускаются. Ready-задачи берутся из этих пулов (`ORDER BY priority DESC, deadline_at, created_at`, до `max_tasks`).
+2. **Матрица score.** Для каждой пары (сессия, задача) проверяются capability задачи, отсутствие `missing_must`-артефакта, `avoid_session_id`, path-локи активных lease. Delta и scoring v0 считаются как в `next_task`, включая locality gate; для сессий с политикой `baseline`/`shadow` используется fallback-ранжирование (как в реальной выдаче), для `context` — context scoring. Неподходящие пары имеют score `-1`.
+3. **Ограничения.** Один слот на сессию — план назначает **одну следующую задачу** каждой сессии (волна), не более одной задачи на задачу-_id; суммарный лимит пула (`max_active_leases - active`) учитывается через `PoolCapacity`; задачи с пересекающимися `write_scope` не могут быть назначены одновременно (конфликт path-локов), как и при реальной выдаче.
+4. **Оптимизация (`internal/batchplanner`, чистый Go без CP-SAT).**
+   - **Greedy:** все допустимые пары сортируются по score desc (tie: session, task) и назначаются жадно;
+   - **Local search:** итеративно (до 2×sessions+10 проходов, максимум 100) выполняются улучшающие **swaps** задач между занятыми слотами, **augmentation** пустого слота (перенос задачи из другой сессии + назначение неиспользуемой задачи донору) и **replacements** назначенной/пустой задачи на неиспользуемую, если суммарный score растёт. Ограничения пула и конфликты проверяются при каждом изменении.
+5. **Preview only.** `plan` ничего не меняет: lease не создаются, задачи остаются `ready`, decision log не пишется. `summary` показывает `greedy_score`, `optimized_score`, `improvement_pct`, число свопов/замен и проходов.
+
+Пример эффекта локального поиска (unit-тест): greedy берёт пару с максимальным score 10 и вынужденно вторую с 1 (итого 11), локальный поиск меняет назначение на 9 + 9 = **18**.
+
+Ограничения текущей версии: план не резервирует задачи и не интегрирован в `next_task` (нужен отдельный dispatcher/apply-режим); один слот на сессию; эвристика локального поиска, а не точный min-cost flow/CP-SAT; MCP-инструмента для batch planner нет (только admin REST).
+
 ### 2.16. Read-only dashboard (`GET /dashboard`)
 
 В бинарник встроена минимальная read-only веб-страница (`internal/dashboard`, один self-contained HTML без CDN и внешних зависимостей). Она не отдаёт admin-токен в HTML: оператор вводит токен в браузере (хранится в `sessionStorage`), после чего страница сама вызывает только GET-эндпоинты.
@@ -750,7 +803,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 54 теста:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 61 тест:
 
 - `internal/domain/scoring_test.go` (6): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback.
 - `internal/httpapi/scheduler_test.go` (6): hot vs cold + lease limit; locality gate fallback; long-poll с пробуждением; `WAIT_TIMEOUT`; сериализация write scope и освобождение после release; `must_refresh` и инвалидация манифеста после complete.
@@ -759,6 +812,8 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/httpapi/security_test.go` (5): изоляция session-токенов, ACL, admin-эндпоинты; source/revision ограничения манифеста, events; close с active lease и revoke; hard budget; зависимости, unblock и циклы.
 - `internal/httpapi/mcp_test.go` (2): реальный MCP-клиент SDK через Streamable HTTP — `tools/list`, `peek_next`, `next_task` + replay, `get_context`, ACL-отказ, `complete_task` без/с evidence + replay, `report_usage`, манифест; отказ без токена и с admin-токеном.
 - `internal/httpapi/standalone_mcp_test.go` (1): отдельный `MCPHandler` на `/v1/mcp` и `/mcp` (401 без токена, 403 для admin, 8 инструментов, `peek_next`), а также MCP-сервер, созданный по session-токену для stdio (проверяется через in-memory transport: `tools/list` и `next_task`); отказ для admin/невалидного токена.
+- `internal/batchplanner/batchplanner_test.go` (5): greedy + локальный поиск (свопы, заполнение пустого слота через донора, ineligible-пары), лимиты пулов, конфликты задач, пустой вход.
+- `internal/httpapi/batch_planner_test.go` (2): план сопоставляет hot-задачу сессии с горячим манифестом и холодную — сессии без контекста, ничего не лизует и не пишет решений; учитывает write-scope конфликты, ёмкость пула, фильтр `session_ids`, валидацию и `403` для session-токена.
 - `internal/httpapi/dashboard_test.go` (1): `GET /dashboard` и `/dashboard/` отдают HTML с CSP, без admin-токена в разметке, содержат вызовы read-only метрик/экспериментов; POST не проходит.
 - `internal/httpapi/handoff_test.go` (3): handoff создаёт replacement-сессию с `assignment_source=handoff`, сохраняет frame/agent/manifest/completed_tasks/budget/notes/evidence, закрывает source и кладёт `ready`-задачу нетронутой; fork с `carry_manifest=true` переносит манифест с `confidence×0.5` и не меняет исходный, пакет-only режим, валидация; активный lease блокирует handoff (`409`), с `revoke_leases=true` lease отзывается, задача возвращается в `ready`, а `create_session=false` не создаёт преемника.
 - `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
@@ -800,6 +855,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - **Миграции:** Go-раннер записывает имена файлов (`0001_init.sql`), но распознаёт zero-padding алиасы (`001_init.sql`) в `schema_migrations`, поэтому одна БД может использоваться и TS-, и Go-сервером без повторного применения схемы.
 - **Метрики:** `stale_context_incidents` и `conflict_incidents` всегда `0` — заглушки контракта, как и в TS.
 - **Shadow / baseline политики, отчёт эксперимента и auto A/B с guardrails добавлены только в Go-версию** (в TS-эталоне их нет). Auto-разбиение включается только явным `scheduler_policy="auto"` и `CB_EXPERIMENT_CONFIG`; ramp-расписания и последовательных статтестов нет, guardrail-пороги применяются к последнему окну и влияют только на новые auto-сессии (явные `context`-сессии не блокируются). В shadow-режиме рекомендация не возвращается агенту в `next_task`, только в decision log и `GET /v1/metrics/experiments`; рекомендованные/выданные задачи в отчёте оцениваются по их текущему статусу (`done`/нет), а не по моменту завершения внутри окна.
+- **Batch-планировщик добавлен только в Go-версию** (в TS-эталоне его нет). Это preview-эвристика (greedy + локальный поиск) на одну «волну» (одна задача на сессию), без резервирования/apply и без интеграции в `next_task`; точный min-cost flow/CP-SAT не реализован.
 - **Handoff/retire добавлен в Go-версию** (в TS-эталоне его нет): пакет — компактное состояние (frame, версии артефактов, последние задачи, бюджет, заметки/ссылки), без сжатия диалога и без LLM-саммари; автозапуск по заполнению контекста не реализован.
 - **Граф кода и автопрофиль добавлены только в Go-версию** (в TS-эталоне их нет). Встроенный индексатор — эвристический: импорты Go/Python/JS/TS, test links по именам, git co-change; AST/tree-sitter/LSP/SCIP не запускаются, для них предусмотрен импорт рёбер через `POST /v1/code-graph/edges`. Профиль — рекомендация с confidence, а не замена ручному `context_needs`; `auto_profile` по умолчанию выключен.
 - **Hooks/gateway адаптер и ingest-токен добавлены только в Go-версию** (в TS-эталоне их нет). Адаптер generic: эвристики распознавания инструментов покрывают распространённые имена (`Read`, `Edit`, `Write`, `MultiEdit`, `apply_patch`, ...), для остальных инструментов используйте явные `action`/`artifact_*`; реальные метрики prompt cache провайдера по-прежнему не считываются (cache_state — заявленный хук), автоматической настройки хуков в Claude Code/OpenHands нет — хук настраивается на стороне harness.
@@ -827,6 +883,7 @@ go/
 │   └── cb-report/              # демо-сценарий и графики
 └── internal/
     ├── adapters/               # Source, HTTPConfig, HTTPPoller, Manager (pull-адаптеры)
+    ├── batchplanner/           # чистый greedy + локальный поиск назначения задач сессиям
     ├── codegraph/              # индексатор импортов/тестов/git co-change + Profile()
     ├── service/hooks.go        # ProcessHooks: hooks/gateway телеметрия → context events/usage
     ├── apperr/                 # коды и HTTP-статусы ошибок, JSON-конверт
