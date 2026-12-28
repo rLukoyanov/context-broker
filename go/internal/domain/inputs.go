@@ -198,6 +198,7 @@ type SessionCreateInput struct {
 	Frame                json.RawMessage       `json:"frame"`
 	Budget               *SessionBudgetInput   `json:"budget"`
 	InitialManifest      *InitialManifestInput `json:"initial_manifest"`
+	SchedulerPolicy      *string               `json:"scheduler_policy,omitempty"`
 }
 
 type SessionPatchInput struct {

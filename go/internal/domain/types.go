@@ -243,6 +243,7 @@ type SessionRow struct {
 	ManifestSource       string
 	ManifestUsedTokens   int
 	ManifestObservedAt   *time.Time
+	SchedulerPolicy      string
 	TokenHash            string
 	Revision             int
 	CreatedAt            time.Time
@@ -270,6 +271,7 @@ type SessionView struct {
 	Status               string          `json:"status"`
 	ActiveLeaseIDs       []string        `json:"active_lease_ids"`
 	ManifestRevision     int             `json:"manifest_revision"`
+	SchedulerPolicy      string          `json:"scheduler_policy"`
 	Revision             int             `json:"revision"`
 	CreatedAt            time.Time       `json:"created_at"`
 	UpdatedAt            time.Time       `json:"updated_at"`
@@ -359,9 +361,11 @@ type DecisionRow struct {
 	LeaseID          *string
 	ManifestRevision int
 	Policy           string
+	PolicyMode       string
 	Fallback         bool
 	ReasonCodes      []string
 	Candidates       json.RawMessage
+	Recommendation   json.RawMessage
 	CreatedAt        time.Time
 }
 
@@ -373,10 +377,12 @@ type DecisionView struct {
 	LeaseID          *string         `json:"lease_id"`
 	ManifestRevision int             `json:"manifest_revision"`
 	Policy           string          `json:"policy"`
+	PolicyMode       string          `json:"policy_mode"`
 	Fallback         bool            `json:"fallback"`
 	ReasonCodes      []string        `json:"reason_codes"`
 	CreatedAt        time.Time       `json:"created_at"`
 	Candidates       json.RawMessage `json:"candidates"`
+	Recommendation   json.RawMessage `json:"recommendation,omitempty"`
 }
 
 func (p PoolRow) View() PoolView {
@@ -446,6 +452,10 @@ func (s SessionRow) View(spent float64, activeLeaseIDs []string) SessionView {
 	if len(frame) == 0 {
 		frame = json.RawMessage("null")
 	}
+	policy := s.SchedulerPolicy
+	if policy == "" {
+		policy = "context"
+	}
 	return SessionView{
 		ID: s.ID, WorkspaceID: s.WorkspaceID, Agent: s.Agent,
 		PoolIDs: nonNil(s.PoolIDs), ACLSubjects: nonNil(s.ACLSubjects),
@@ -453,7 +463,7 @@ func (s SessionRow) View(spent float64, activeLeaseIDs []string) SessionView {
 		TelemetryMode: s.TelemetryMode, Frame: frame,
 		Budget: BudgetStatus{LimitUSD: s.BudgetLimitUSD, SpentUSD: round6(spent), HardLimit: s.BudgetHardLimit},
 		Status: s.Status, ActiveLeaseIDs: nonNil(activeLeaseIDs), ManifestRevision: s.ManifestRevision,
-		Revision: s.Revision, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, ClosedAt: s.ClosedAt,
+		SchedulerPolicy: policy, Revision: s.Revision, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, ClosedAt: s.ClosedAt,
 	}
 }
 
@@ -479,11 +489,19 @@ func (d DecisionRow) View() DecisionView {
 	if len(cands) == 0 {
 		cands = json.RawMessage(`[]`)
 	}
+	mode := d.PolicyMode
+	if mode == "" {
+		mode = "context"
+	}
+	var rec json.RawMessage
+	if len(d.Recommendation) > 0 && string(d.Recommendation) != "null" {
+		rec = d.Recommendation
+	}
 	return DecisionView{
 		ID: d.ID, SessionID: d.SessionID, Result: d.Result, SelectedTaskID: d.SelectedTaskID,
-		LeaseID: d.LeaseID, ManifestRevision: d.ManifestRevision, Policy: d.Policy,
+		LeaseID: d.LeaseID, ManifestRevision: d.ManifestRevision, Policy: d.Policy, PolicyMode: mode,
 		Fallback: d.Fallback, ReasonCodes: nonNil(d.ReasonCodes), CreatedAt: d.CreatedAt,
-		Candidates: cands,
+		Candidates: cands, Recommendation: rec,
 	}
 }
 
