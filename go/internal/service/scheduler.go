@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,6 +45,76 @@ type evaluation struct {
 	avoided          []*evaluatedCandidate
 	budget           budgetStatus
 	manifestRevision int
+	policyMode       string
+	recommendation   *evaluatedCandidate
+}
+
+// normalizeSessionPolicy maps a stored session policy to context|baseline|shadow.
+func normalizeSessionPolicy(policy string) string {
+	switch strings.ToLower(strings.TrimSpace(policy)) {
+	case "baseline":
+		return "baseline"
+	case "shadow":
+		return "shadow"
+	default:
+		return "context"
+	}
+}
+
+// rankCandidates orders candidates with non-avoided preferred over avoided and
+// sortCandidates within each group. The first returned candidate is the winner.
+func rankCandidates(cands []*evaluatedCandidate) (ordered, nonAvoided, avoided []*evaluatedCandidate) {
+	for _, c := range cands {
+		if c.avoided {
+			avoided = append(avoided, c)
+		} else {
+			nonAvoided = append(nonAvoided, c)
+		}
+	}
+	sort.SliceStable(nonAvoided, func(i, j int) bool { return sortCandidates(nonAvoided[i], nonAvoided[j]) })
+	sort.SliceStable(avoided, func(i, j int) bool { return sortCandidates(avoided[i], avoided[j]) })
+	var chosen *evaluatedCandidate
+	if len(nonAvoided) > 0 {
+		chosen = nonAvoided[0]
+	} else if len(avoided) > 0 {
+		chosen = avoided[0]
+	}
+	if chosen == nil {
+		return nil, nonAvoided, avoided
+	}
+	rest := make([]*evaluatedCandidate, 0, len(cands)-1)
+	for _, c := range cands {
+		if c != chosen {
+			rest = append(rest, c)
+		}
+	}
+	sort.SliceStable(rest, func(i, j int) bool { return sortCandidates(rest[i], rest[j]) })
+	ordered = append([]*evaluatedCandidate{chosen}, rest...)
+	return ordered, nonAvoided, avoided
+}
+
+// recommendationPayload is the JSON logged in decisions.recommendation for
+// shadow-mode decisions (what the context-aware policy would have chosen).
+func recommendationPayload(c *evaluatedCandidate) any {
+	if c == nil {
+		return nil
+	}
+	reasons := c.score.ReasonCodes
+	if reasons == nil {
+		reasons = []string{}
+	}
+	var components any
+	if c.score.Components != nil {
+		components = c.score.Components
+	}
+	return map[string]any{
+		"task_id":                      c.task.ID,
+		"score":                        c.score.Score,
+		"fallback":                     c.score.Fallback,
+		"reason_codes":                 reasons,
+		"components":                   components,
+		"estimated_new_context_tokens": c.delta.NewTokens,
+	}
 }
 
 func budgetFrom(session *domain.SessionRow, spent float64) budgetStatus {
@@ -462,31 +533,30 @@ func (s *Service) evaluate(ctx context.Context, q DBTX, session *domain.SessionR
 		}
 		cands = append(cands, &evaluatedCandidate{task: d.task, pool: d.pool, delta: d.delta, score: score, avoided: d.avoided})
 	}
-	var nonAvoided, avoided []*evaluatedCandidate
+	policyMode := normalizeSessionPolicy(session.SchedulerPolicy)
+	if policyMode == "context" {
+		ordered, nonAvoided, avoided := rankCandidates(cands)
+		return &evaluation{ordered: ordered, nonAvoided: nonAvoided, avoided: avoided, budget: budget, manifestRevision: manifestRevision, policyMode: policyMode}, nil
+	}
+
+	// Baseline / shadow: rank candidates strictly by priority fallback
+	// (priority + SLA aging). In shadow mode the context-aware winner is kept
+	// as a recommendation for the decision log, but the actual lease still
+	// goes to the baseline winner so production behavior is unchanged.
+	baselineCands := make([]*evaluatedCandidate, 0, len(cands))
 	for _, c := range cands {
-		if c.avoided {
-			avoided = append(avoided, c)
-		} else {
-			nonAvoided = append(nonAvoided, c)
+		baselineScore := domain.ScoreTask(*c.task, *c.pool, c.delta, true, scoreCfg, now)
+		baselineCands = append(baselineCands, &evaluatedCandidate{task: c.task, pool: c.pool, delta: c.delta, score: baselineScore, avoided: c.avoided})
+	}
+	ordered, nonAvoided, avoided := rankCandidates(baselineCands)
+	ev := &evaluation{ordered: ordered, nonAvoided: nonAvoided, avoided: avoided, budget: budget, manifestRevision: manifestRevision, policyMode: policyMode}
+	if policyMode == "shadow" {
+		ctxOrdered, _, _ := rankCandidates(cands)
+		if len(ctxOrdered) > 0 {
+			ev.recommendation = ctxOrdered[0]
 		}
 	}
-	sort.SliceStable(nonAvoided, func(i, j int) bool { return sortCandidates(nonAvoided[i], nonAvoided[j]) })
-	sort.SliceStable(avoided, func(i, j int) bool { return sortCandidates(avoided[i], avoided[j]) })
-	var chosen *evaluatedCandidate
-	if len(nonAvoided) > 0 {
-		chosen = nonAvoided[0]
-	} else {
-		chosen = avoided[0]
-	}
-	rest := make([]*evaluatedCandidate, 0, len(cands)-1)
-	for _, c := range cands {
-		if c != chosen {
-			rest = append(rest, c)
-		}
-	}
-	sort.SliceStable(rest, func(i, j int) bool { return sortCandidates(rest[i], rest[j]) })
-	ordered := append([]*evaluatedCandidate{chosen}, rest...)
-	return &evaluation{ordered: ordered, nonAvoided: nonAvoided, avoided: avoided, budget: budget, manifestRevision: manifestRevision}, nil
+	return ev, nil
 }
 
 func topCandidates(ordered []*evaluatedCandidate, chosen bool, limit int) []map[string]any {
@@ -544,16 +614,23 @@ func buildTaskPacket(task *domain.TaskRow, attempt int) map[string]any {
 	}
 }
 
-func (s *Service) insertDecision(ctx context.Context, q DBTX, workspaceID, sessionID string, requestID *string, result string, selectedTaskID *string, leaseID *string, manifestRevision int, fallback bool, reasonCodes []string, candidates any, now time.Time) (string, error) {
+func (s *Service) insertDecision(ctx context.Context, q DBTX, workspaceID, sessionID string, requestID *string, result string, selectedTaskID *string, leaseID *string, manifestRevision int, policyMode string, fallback bool, reasonCodes []string, candidates any, recommendation any, now time.Time) (string, error) {
 	if reasonCodes == nil {
 		reasonCodes = []string{}
 	}
+	if policyMode == "" {
+		policyMode = "context"
+	}
+	var recommendationParam any
+	if recommendation != nil {
+		recommendationParam = string(mustJSON(recommendation))
+	}
 	id := newID("dec")
 	_, err := q.Exec(ctx, `INSERT INTO decisions
-		(id, workspace_id, session_id, request_id, result, selected_task_id, lease_id, manifest_revision, policy, fallback, reason_codes, candidates, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'rules_v0',$9,$10::jsonb,$11::jsonb,$12)`,
+		(id, workspace_id, session_id, request_id, result, selected_task_id, lease_id, manifest_revision, policy, fallback, reason_codes, candidates, policy_mode, recommendation, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'rules_v0',$9,$10::jsonb,$11::jsonb,$12,$13::jsonb,$14)`,
 		id, workspaceID, sessionID, requestID, result, selectedTaskID, leaseID, manifestRevision, fallback,
-		string(mustJSON(reasonCodes)), string(mustJSON(candidates)), now)
+		string(mustJSON(reasonCodes)), string(mustJSON(candidates)), policyMode, recommendationParam, now)
 	return id, err
 }
 
@@ -608,7 +685,7 @@ func (s *Service) attemptLease(ctx context.Context, workspaceID, sessionID strin
 				return err
 			}
 		}
-		decisionID, err := s.insertDecision(ctx, tx, workspaceID, sessionID, requestID, "leased", &updatedTask.ID, &leaseID, session.ManifestRevision, chosen.score.Fallback, chosen.score.ReasonCodes, topCandidates(ev.ordered, true, 3), now)
+		decisionID, err := s.insertDecision(ctx, tx, workspaceID, sessionID, requestID, "leased", &updatedTask.ID, &leaseID, session.ManifestRevision, ev.policyMode, chosen.score.Fallback, chosen.score.ReasonCodes, topCandidates(ev.ordered, true, 3), recommendationPayload(ev.recommendation), now)
 		if err != nil {
 			return err
 		}
@@ -636,7 +713,11 @@ func (s *Service) attemptLease(ctx context.Context, workspaceID, sessionID strin
 }
 
 func (s *Service) logNoTaskDecision(ctx context.Context, workspaceID, sessionID string, requestID *string, reasonCodes []string, manifestRevision int) (string, error) {
-	return s.insertDecision(ctx, s.DB, workspaceID, sessionID, requestID, "no_task", nil, nil, manifestRevision, false, reasonCodes, []any{}, s.now())
+	policyMode := "context"
+	if session, err := getSession(ctx, s.DB, workspaceID, sessionID, false); err == nil {
+		policyMode = normalizeSessionPolicy(session.SchedulerPolicy)
+	}
+	return s.insertDecision(ctx, s.DB, workspaceID, sessionID, requestID, "no_task", nil, nil, manifestRevision, policyMode, false, reasonCodes, []any{}, nil, s.now())
 }
 
 func assertIdempotencyKeySource(key string) error {
@@ -770,7 +851,7 @@ func (s *Service) PeekNext(ctx context.Context, auth *Auth, sessionID string, in
 			return err
 		}
 		if ev.noTask != nil {
-			decisionID, err := s.insertDecision(ctx, tx, auth.WorkspaceID, sessionID, nil, "preview", nil, nil, session.ManifestRevision, false, ev.noTask.reasonCodes, []any{}, now)
+			decisionID, err := s.insertDecision(ctx, tx, auth.WorkspaceID, sessionID, nil, "preview", nil, nil, session.ManifestRevision, normalizeSessionPolicy(session.SchedulerPolicy), false, ev.noTask.reasonCodes, []any{}, nil, now)
 			if err != nil {
 				return err
 			}
@@ -784,7 +865,7 @@ func (s *Service) PeekNext(ctx context.Context, auth *Auth, sessionID string, in
 			selected = selected[:maxCandidates]
 		}
 		logReasons := ev.ordered[0].score.ReasonCodes
-		decisionID, err := s.insertDecision(ctx, tx, auth.WorkspaceID, sessionID, nil, "preview", nil, nil, session.ManifestRevision, ev.ordered[0].score.Fallback, logReasons, topCandidates(ev.ordered, false, 3), now)
+		decisionID, err := s.insertDecision(ctx, tx, auth.WorkspaceID, sessionID, nil, "preview", nil, nil, session.ManifestRevision, ev.policyMode, ev.ordered[0].score.Fallback, logReasons, topCandidates(ev.ordered, false, 3), recommendationPayload(ev.recommendation), now)
 		if err != nil {
 			return err
 		}

@@ -148,6 +148,13 @@ func validateSessionCreate(in domain.SessionCreateInput, fields map[string]json.
 			*issues = append(*issues, issue("telemetry_mode", "invalid telemetry_mode"))
 		}
 	}
+	if in.SchedulerPolicy != nil {
+		switch *in.SchedulerPolicy {
+		case "context", "baseline", "shadow":
+		default:
+			*issues = append(*issues, issue("scheduler_policy", "scheduler_policy must be context, baseline, or shadow"))
+		}
+	}
 	validateFrame(in.Frame, "frame", issues)
 	if in.Budget != nil {
 		if in.Budget.LimitUSD != nil && *in.Budget.LimitUSD < 0 {

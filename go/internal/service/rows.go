@@ -37,7 +37,7 @@ const artifactVersionCols = `artifact_id, version, size_tokens, content, content
 
 const sessionCols = `id, workspace_id, agent, pool_ids, acl_subjects, context_window_tokens, reserved_output_tokens,
 telemetry_mode, frame, budget_limit_usd, budget_hard_limit, status, manifest_revision, manifest_source, manifest_used_tokens,
-manifest_observed_at, token_hash, revision, created_at, updated_at, closed_at`
+manifest_observed_at, token_hash, revision, created_at, updated_at, closed_at, scheduler_policy`
 
 const manifestCols = `session_id, artifact_id, version, state, position, tokens, cache_state, cache_confidence, last_turn, last_read_at`
 
@@ -45,7 +45,7 @@ const leaseCols = `id, workspace_id, task_id, session_id, attempt, fencing_token
 max_expires_at, pinned_artifacts, wait_ms, close_reason, closed_at`
 
 const decisionCols = `id, workspace_id, session_id, request_id, result, selected_task_id, lease_id, manifest_revision,
-policy, fallback, reason_codes, candidates, created_at`
+policy, fallback, reason_codes, candidates, created_at, policy_mode, recommendation`
 
 func scanPool(row pgx.Row) (*domain.PoolRow, error) {
 	var p domain.PoolRow
@@ -105,7 +105,7 @@ func scanSession(row pgx.Row) (*domain.SessionRow, error) {
 		&s.ID, &s.WorkspaceID, &s.Agent, &s.PoolIDs, &s.ACLSubjects, &s.ContextWindowTokens, &s.ReservedOutputTokens,
 		&s.TelemetryMode, &s.Frame, &s.BudgetLimitUSD, &s.BudgetHardLimit, &s.Status, &s.ManifestRevision,
 		&s.ManifestSource, &s.ManifestUsedTokens, &s.ManifestObservedAt, &s.TokenHash, &s.Revision,
-		&s.CreatedAt, &s.UpdatedAt, &s.ClosedAt,
+		&s.CreatedAt, &s.UpdatedAt, &s.ClosedAt, &s.SchedulerPolicy,
 	)
 	if err != nil {
 		return nil, err
@@ -142,6 +142,7 @@ func scanDecision(row pgx.Row) (*domain.DecisionRow, error) {
 	err := row.Scan(
 		&d.ID, &d.WorkspaceID, &d.SessionID, &d.RequestID, &d.Result, &d.SelectedTaskID, &d.LeaseID,
 		&d.ManifestRevision, &d.Policy, &d.Fallback, &d.ReasonCodes, &d.Candidates, &d.CreatedAt,
+		&d.PolicyMode, &d.Recommendation,
 	)
 	if err != nil {
 		return nil, err

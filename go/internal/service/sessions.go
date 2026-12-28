@@ -129,6 +129,15 @@ func (s *Service) CreateSession(ctx context.Context, workspaceID string, in doma
 	default:
 		return nil, apperr.Validation("invalid telemetry_mode: "+telemetry, nil)
 	}
+	policy := "context"
+	if in.SchedulerPolicy != nil && strings.TrimSpace(*in.SchedulerPolicy) != "" {
+		policy = strings.ToLower(strings.TrimSpace(*in.SchedulerPolicy))
+	}
+	switch policy {
+	case "context", "baseline", "shadow":
+	default:
+		return nil, apperr.Validation("invalid scheduler_policy: "+policy, nil)
+	}
 	poolIDs := normalizeStringSlice(in.PoolIDs)
 	if len(poolIDs) == 0 {
 		return nil, apperr.Validation("pool_ids must contain at least one pool", nil)
@@ -179,12 +188,12 @@ func (s *Service) CreateSession(ctx context.Context, workspaceID string, in doma
 			id, workspace_id, agent, pool_ids, acl_subjects, context_window_tokens, reserved_output_tokens,
 			telemetry_mode, frame, budget_limit_usd, budget_hard_limit, status,
 			manifest_revision, manifest_source, manifest_used_tokens, manifest_observed_at,
-			token_hash, created_at, updated_at
-		) VALUES ($1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11,'active',$12,'snapshot',$13,$14,$15,$16,$16)
+			token_hash, created_at, updated_at, scheduler_policy
+		) VALUES ($1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6,$7,$8,$9::jsonb,$10,$11,'active',$12,'snapshot',$13,$14,$15,$16,$16,$17)
 		RETURNING `+sessionCols,
 			id, workspaceID, string(mustJSON(in.Agent)), string(mustJSON(poolIDs)), string(mustJSON(aclSubjects)),
 			in.ContextWindowTokens, reserved, telemetry, frameRaw, limitUSD, hardLimit,
-			manifestRevision, usedTokens, observedAt, hashToken(token), now)
+			manifestRevision, usedTokens, observedAt, hashToken(token), now, policy)
 		sess, err := scanSession(row)
 		if err != nil {
 			return err
