@@ -34,7 +34,8 @@ type HTTPConfig struct {
 	Type            string            `json:"type,omitempty"` // "http" (default)
 	PoolID          string            `json:"pool_id"`
 	URL             string            `json:"url"`
-	Method          string            `json:"method,omitempty"` // GET (default)
+	Method          string            `json:"method,omitempty"` // GET (default) or POST
+	Body            json.RawMessage   `json:"body,omitempty"`   // JSON request body for POST (linear gets a default GraphQL query)
 	Headers         map[string]string `json:"headers,omitempty"`
 	IntervalSeconds int               `json:"interval_seconds,omitempty"`
 	TimeoutSeconds  int               `json:"timeout_seconds,omitempty"`
@@ -54,8 +55,8 @@ func (c HTTPConfig) normalize() (HTTPConfig, error) {
 		c.Type = "http"
 	}
 	c.Type = strings.ToLower(strings.TrimSpace(c.Type))
-	if c.Type != "http" {
-		return c, fmt.Errorf("adapter %q: unsupported type %q (only http is supported)", c.Name, c.Type)
+	if !supportedAdapterType(c.Type) {
+		return c, fmt.Errorf("adapter %q: unsupported type %q (supported: http, github, jira, linear, sentry)", c.Name, c.Type)
 	}
 	if !sourceNameRe.MatchString(c.Name) {
 		return c, fmt.Errorf("adapter name %q: must match %s", c.Name, sourceNameRe.String())
@@ -70,14 +71,38 @@ func (c HTTPConfig) normalize() (HTTPConfig, error) {
 		return c, fmt.Errorf("adapter %q: url must be an absolute http(s) URL", c.Name)
 	}
 	if c.Method == "" {
-		c.Method = "GET"
+		if c.Type == "linear" {
+			c.Method = "POST"
+		} else {
+			c.Method = "GET"
+		}
 	}
 	c.Method = strings.ToUpper(strings.TrimSpace(c.Method))
-	if c.Method != "GET" {
-		return c, fmt.Errorf("adapter %q: only GET is supported", c.Name)
+	if c.Method != "GET" && c.Method != "POST" {
+		return c, fmt.Errorf("adapter %q: method must be GET or POST", c.Name)
+	}
+	c.Body = bytes.TrimSpace(c.Body)
+	if len(c.Body) > 64<<10 {
+		return c, fmt.Errorf("adapter %q: body exceeds 65536 bytes", c.Name)
+	}
+	if c.Method == "GET" && len(c.Body) > 0 {
+		return c, fmt.Errorf("adapter %q: body is only allowed with method POST", c.Name)
+	}
+	if c.Type == "linear" && len(c.Body) == 0 {
+		c.Body = json.RawMessage(linearIssuesQuery)
+	}
+	if c.Method == "POST" && len(c.Body) == 0 {
+		return c, fmt.Errorf("adapter %q: POST requires a body", c.Name)
+	}
+	if len(c.Body) > 0 && !json.Valid(c.Body) {
+		return c, fmt.Errorf("adapter %q: body must be valid JSON", c.Name)
 	}
 	if c.Source == "" {
-		c.Source = c.Name
+		if c.Type == "http" {
+			c.Source = c.Name
+		} else {
+			c.Source = c.Type
+		}
 	}
 	if !sourceNameRe.MatchString(c.Source) {
 		return c, fmt.Errorf("adapter %q: source must match %s", c.Name, sourceNameRe.String())
@@ -95,7 +120,16 @@ func (c HTTPConfig) normalize() (HTTPConfig, error) {
 		return c, fmt.Errorf("adapter %q: timeout_seconds must be between 1 and 300", c.Name)
 	}
 	if c.TasksPath == "" {
-		c.TasksPath = "tasks"
+		switch c.Type {
+		case "github", "sentry":
+			c.TasksPath = "."
+		case "jira":
+			c.TasksPath = "issues"
+		case "linear":
+			c.TasksPath = "data.issues.nodes"
+		default:
+			c.TasksPath = "tasks"
+		}
 	}
 	for field, path := range c.FieldMap {
 		if strings.TrimSpace(field) == "" || strings.TrimSpace(path) == "" {
