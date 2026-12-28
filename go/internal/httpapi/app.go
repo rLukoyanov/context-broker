@@ -122,9 +122,73 @@ func (a *App) withAuth(adminOnly, sessionOnly bool, fn func(w http.ResponseWrite
 			a.writeError(w, r, apperr.Forbidden("This endpoint requires a session token"))
 			return
 		}
-		fn(w, r, auth)
+		actual := w
+		var rec *statusRecorder
+		if a.Svc != nil && auth.Type == "admin" && auditableAdminMutation(r.Method, r.URL.Path) {
+			rec = &statusRecorder{ResponseWriter: w}
+			actual = rec
+		}
+		fn(actual, r, auth)
+		if rec != nil {
+			status := rec.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			if status >= 200 && status < 400 {
+				reqID, _ := r.Context().Value(requestIDCtxKey).(string)
+				action := r.Pattern
+				if action == "" {
+					action = r.Method + " " + r.URL.Path
+				}
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
+				if err := a.Svc.RecordAudit(ctx, auth.WorkspaceID, auth.Type, auth.SessionID, r.Method, r.URL.Path, action, reqID, status); err != nil {
+					slog.Error("audit record failed", "error", err)
+				}
+				cancel()
+			}
+		}
 	}
 }
+
+// auditableAdminMutation reports whether an admin request should be written to
+// audit_log. Read-only GET/HEAD calls are not mutations, and the MCP transport
+// is excluded so audit never wraps its streaming response writer.
+func auditableAdminMutation(method, path string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		return false
+	}
+	return !strings.HasPrefix(path, "/v1/mcp") && !strings.HasPrefix(path, "/mcp")
+}
+
+// statusRecorder captures the response status for audit logging while
+// preserving optional ResponseWriter capabilities (Flusher/Unwrap for
+// http.ResponseController).
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	return r.ResponseWriter.Write(b)
+}
+
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (a *App) writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -233,6 +297,7 @@ func (a *App) registerRoutes(mux *http.ServeMux) {
 	a.registerSessionRoutes(mux)
 	a.registerLeaseRoutes(mux)
 	a.registerDecisionAndMetricRoutes(mux)
+	a.registerAuditRoutes(mux)
 }
 
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
