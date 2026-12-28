@@ -198,6 +198,7 @@ blocked ──(все зависимости done)──▶ ready ──next_tas
 | `POST /v1/tasks/{id}/verifications` | admin | `passed`/`failed` для `verification_pending` |
 | `GET /v1/decisions/{id}`, `GET /v1/sessions/{id}/decisions` | владелец/admin | Decision log; содержит `policy_mode` и (в shadow) `recommendation` |
 | `GET /v1/metrics/summary` | admin | Сводка метрик |
+| `GET /v1/metrics/experiments` | admin | Сравнение групп `context` / `baseline` / `shadow`: CVT, pass/rework rate, токены, wait, решения и agreement рекомендаций (раздел 2.13) |
 | `POST /v1/sessions/{id}/next-task`, `POST /v1/sessions/{id}/peek-next` | владелец/admin | Планировщик (long-poll до 25с) |
 | `GET/PUT /v1/sessions/{id}/context-manifest`, `POST /v1/sessions/{id}/context-events`, `POST /v1/sessions/{id}/context` | владелец/admin | Манифест, телеметрия, чтение контекста |
 | `GET /v1/leases/{id}`, `POST /v1/leases/{id}/{heartbeat,complete,fail,release}` | владелец/admin | Lease-операции; session-токен не может трогать чужой lease (`403`) |
@@ -525,7 +526,69 @@ curl -X POST http://127.0.0.1:8787/v1/sessions \
 - Baseline/shadow ранжирование использует тех же кандидатов после всех обязательных фильтров (capability, path-локи, зависимости, `missing_must`-артефакты, лимиты, бюджет): меняется только порядок выбора. Поэтому shadow никогда не выдаёт задачу, нарушающую инварианты безопасности.
 - `recommendation` считается по context-aware скорингу (с locality gate) и логируется для `leased`, `preview` (`peek_next`) и не пишется для `no_task`; в `next_task`-ответе рекомендация не раскрывается агенту, чтобы не влиять на его поведение.
 - `candidates[]` в shadow — топ-3 фактической (baseline) политики с `chosen=true` у выданной задачи; `recommendation` — отдельный объект, поэтому анализ shadow-логов не смешивает фактический и рекомендательный ранги.
-- Это кирпич для A/B: сейчас группа задаётся вручную при создании сессии (например, харнесс создаёт `context`- и `shadow`/`baseline`-сессии), автоматического разбиения 50/50, guardrail-порогов и отчёта об эксперименте пока нет (следующий PR).
+- Это кирпич для A/B: сейчас группа задаётся вручную при создании сессии (например, харнесс создаёт `context`- и `shadow`/`baseline`-сессии). Сравнительный отчёт по группам — `GET /v1/metrics/experiments` (раздел 2.13); автоматического разбиения 50/50 и guardrail-порогов пока нет.
+
+### 2.13. Отчёт по эксперименту: `GET /v1/metrics/experiments`
+
+Эндпоинт (admin) сравнивает группы сессий по `scheduler_policy` за окно `[from, to)` и отвечает на два вопроса: (1) снижает ли context-aware политика CVT относительно baseline; (2) насколько рекомендации shadow-режима совпадают с фактической выдачей и доходят ли рекомендованные задачи до `done`.
+
+```bash
+curl "http://127.0.0.1:8787/v1/metrics/experiments?from=2026-12-28T00:00:00Z&to=2026-12-29T00:00:00Z&pool_id=pool_backend" \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN"
+```
+
+Ответ:
+
+```json
+{
+  "from": "2026-12-28T00:00:00Z",
+  "to": "2026-12-29T00:00:00Z",
+  "groups": [
+    {
+      "policy": "context",
+      "sessions": 3,
+      "verified_tasks": 10,
+      "failed_tasks": 2,
+      "total_cost_usd": 0.42,
+      "cost_per_verified_task_usd": 0.042,
+      "pass_rate": 0.8333,
+      "rework_rate": 0.2,
+      "p95_wait_seconds": 0.016,
+      "tokens": {"uncached_input": 10000, "cache_read": 90000, "cache_write": 2000, "output": 12000},
+      "tokens_per_verified_task": 11400,
+      "decisions": {"leased": 12, "no_task": 3, "preview": 1},
+      "shadow": {
+        "recommendation_decisions": 0, "agreements": 0, "disagreements": 0,
+        "agreement_rate": null, "recommended_tasks_total": 0, "recommended_tasks_done": 0,
+        "selected_tasks_total": 0, "selected_tasks_done": 0
+      }
+    },
+    {"policy": "baseline", "...": "..."},
+    {
+      "policy": "shadow",
+      "sessions": 2,
+      "decisions": {"leased": 8, "no_task": 1, "preview": 0},
+      "shadow": {
+        "recommendation_decisions": 8,
+        "agreements": 5,
+        "disagreements": 3,
+        "agreement_rate": 0.625,
+        "recommended_tasks_total": 4,
+        "recommended_tasks_done": 2,
+        "selected_tasks_total": 6,
+        "selected_tasks_done": 5
+      }
+    }
+  ]
+}
+```
+
+Как считается:
+- **Группы** всегда три (`context`, `baseline`, `shadow`) в фиксированном порядке; `sessions` — число всех сессий workspace с этой политикой.
+- **Задачные метрики** (`verified_tasks`, `failed_tasks`, `total_cost_usd`, `cost_per_verified_task_usd`, `pass_rate`, `rework_rate`, `p95_wait_seconds`, `tokens`, `tokens_per_verified_task`) считаются как в `/v1/metrics/summary`, но задача относится к группе по политике сессии из её **последнего lease** (кто выполнял/провалил задачу); `pool_id` фильтрует именно задачи. `pass_rate = done / (done + failed)`.
+- **Решения** (`decisions.leased/no_task/preview`) группируются по политике сессии из `decisions.session_id` за окно; фильтр `pool_id` на них не влияет (решение принимается до выбора задачи).
+- **Shadow-качество** считается только по decision-записям с непустым `recommendation`: `recommendation_decisions`, `agreements` (`recommendation.task_id == selected_task_id`), `disagreements`, `agreement_rate` (`null`, если рекомендаций не было), `recommended_tasks_total/done` (уникальные рекомендованные задачи и сколько из них сейчас в `done`), `selected_tasks_total/done` (уникальные выданные задачи в shadow-решениях и сколько из них `done`).
+- **Guardrail-порогов** и автоматического 50/50 распределения сессий по-прежнему нет: группа задаётся при создании сессии; отчёт даёт данные для решения о раскатке.
 
 ---
 
@@ -537,7 +600,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 46 тестов:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 47 тестов:
 
 - `internal/domain/scoring_test.go` (6): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback.
 - `internal/httpapi/scheduler_test.go` (6): hot vs cold + lease limit; locality gate fallback; long-poll с пробуждением; `WAIT_TIMEOUT`; сериализация write scope и освобождение после release; `must_refresh` и инвалидация манифеста после complete.
@@ -551,6 +614,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/httpapi/adapters_test.go` (2): HTTP push — создание/обновление по `(source, external_id)`, независимость источников, `unchanged` для leased/cancelled без перезаписи, внешняя отмена с отзывом lease, валидация/авторизация, батч с частичными ошибками, `GET /v1/adapters`; HTTP pull — импорт фида с `field_map`/`defaults`, идемпотентный повторный опрос без revision bump, устойчивость к битому элементу, ошибка авторизации у источника, фоновый `Manager` и статус адаптера через `GET /v1/adapters`.
 - `internal/service/hooks_test.go` (2): маппинг `file_path + repo_root + repo_ref` → ref артефакта (включая Windows-пути, относительные пути, пути вне checkout) и классификация хостов/инструментов (`PostToolUse`/`post_tool_use`, read/write/edit, action override).
 - `internal/codegraph/codegraph_test.go` (2): индексация импортов Go/Python/JS/TS, test links, git co-change (реальный временный git-репозиторий), профилирование seeds по `write_scope`/тексту/префиксу, BFS глубины 2, confidence/порядок, `min_confidence`/`max_needs`, внешние symbol-рёбра.
+- `internal/httpapi/experiments_test.go` (1): три группы (`context`/`baseline`/`shadow`) с разными исходами задач, проверка CVT/pass/rework/tokens/decisions, shadow agreement (1 совпадение, 1 расхождение, `agreement_rate=0.5`, рекомендованные/выданные задачи и их `done`), фильтр `pool_id`, `422` на невалидное окно и `403` для session-токена.
 - `internal/httpapi/shadow_test.go` (2): shadow-сессия получает baseline-задачу (priority 95) при залогированной context-рекомендации (hot priority 55, `AFFINITY_HOT`/`LOW_DELTA`, components, 0 новых токенов), `baseline` и `context` группы, отсутствие `recommendation` вне shadow, `peek_next` в shadow строит preview по baseline и логирует рекомендацию без создания lease, отказ на невалидную `scheduler_policy`.
 - `internal/httpapi/codegraph_test.go` (1): `POST /v1/code-graph/build` (включая не-git checkout), `GET /edges` с фильтрами и счётчиками, ручные рёбра и валидация, `auto_profile` при создании задачи и через push-адаптер, preview/apply профиля, `409 TASK_LEASED` для leased-задачи, ошибки валидации и `403` для session-токена.
 - `internal/httpapi/hooks_test.go` (1): ingest-токен (доступ только к телеметрии, `403` на `next_task`/пулы/`context`), hooks-адаптер (Read → `artifacts_seen`, Edit → `artifact_written`, usage → бюджет, `PreCompact` → `compaction`, `ignored`/`unmatched`), доверие источников (ingest `hooks`/`gateway` vs session `self_report` с confidence 0.4 и `AFFINITY_FRESH` вместо `AFFINITY_HOT`), изоляция сессий и валидация.
@@ -581,7 +645,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - **`POST /v1/pools/{id}` PATCH с `budget`:** объект `budget` заменяется целиком (как в TS), `monthly_limit_usd` без поля сбрасывается в `null`.
 - **Миграции:** Go-раннер записывает имена файлов (`0001_init.sql`), но распознаёт zero-padding алиасы (`001_init.sql`) в `schema_migrations`, поэтому одна БД может использоваться и TS-, и Go-сервером без повторного применения схемы.
 - **Метрики:** `stale_context_incidents` и `conflict_incidents` всегда `0` — заглушки контракта, как и в TS.
-- **Shadow / baseline политики добавлены только в Go-версию** (в TS-эталоне их нет). Политика задаётся вручную на сессии; автоматического A/B-разбиения, guardrail-порогов и сравнительного отчёта experiment (context vs baseline/shadow CVT) пока нет — это следующий шаг. В shadow-режиме рекомендация не возвращается агенту в `next_task`, только в decision log.
+- **Shadow / baseline политики и отчёт эксперимента добавлены только в Go-версию** (в TS-эталоне их нет). Политика задаётся вручную на сессии; автоматического A/B-разбиения и guardrail-порогов пока нет. В shadow-режиме рекомендация не возвращается агенту в `next_task`, только в decision log и `GET /v1/metrics/experiments`; рекомендованные/выданные задачи в отчёте оцениваются по их текущему статусу (`done`/нет), а не по моменту завершения внутри окна.
 - **Граф кода и автопрофиль добавлены только в Go-версию** (в TS-эталоне их нет). Встроенный индексатор — эвристический: импорты Go/Python/JS/TS, test links по именам, git co-change; AST/tree-sitter/LSP/SCIP не запускаются, для них предусмотрен импорт рёбер через `POST /v1/code-graph/edges`. Профиль — рекомендация с confidence, а не замена ручному `context_needs`; `auto_profile` по умолчанию выключен.
 - **Hooks/gateway адаптер и ingest-токен добавлены только в Go-версию** (в TS-эталоне их нет). Адаптер generic: эвристики распознавания инструментов покрывают распространённые имена (`Read`, `Edit`, `Write`, `MultiEdit`, `apply_patch`, ...), для остальных инструментов используйте явные `action`/`artifact_*`; реальные метрики prompt cache провайдера по-прежнему не считываются (cache_state — заявленный хук), автоматической настройки хуков в Claude Code/OpenHands нет — хук настраивается на стороне harness.
 - **Адаптеры задач добавлены только в Go-версию** (в TS-эталоне их нет). Реализованы generic HTTP push и HTTP pull; специализированных коннекторов Jira/Linear/GitHub/Sentry и двусторонней синхронизации статусов (кроме `cancel` и обновления очереди) нет. Push-эндпоинты используют admin-токен (отдельного ingest-токена `cb_ing_` пока нет). Pull-адаптеры работают в процессе `cmd/context-broker`; при нескольких репликах они опрашивают источник параллельно (это безопасно благодаря upsert по `(source, external_id)`, но создаёт лишние запросы). Автоматической отмены задач, исчезнувших из фида, нет — для этого нужно явно вызвать `POST /v1/adapters/http/tasks/cancel`.
