@@ -1,14 +1,15 @@
 // Package codegraph builds and queries a lightweight code graph used to
 // auto-profile task context needs.
 //
-// The indexer is dependency-free: it scans a checkout, derives file-level
-// edges from imports (Go, Python, JS/TS), test naming conventions and git
-// co-change history. Richer graphs from LSP/SCIP/tree-sitter can be pushed as
-// external edges (kinds symbol/reference/related/imports/test_of) through the
-// control API and are used by the profiler together with built-in edges.
+// The indexer scans a checkout and derives file-level edges from imports (Go,
+// Python, JS/TS), test naming conventions, git co-change history and
+// tree-sitter symbol references (Go, Python, JS/TS/TSX, Java). Richer graphs
+// from LSP/SCIP can still be pushed as external edges
+// (kinds symbol/reference/related/imports/test_of) through the control API.
 //
-// The package is pure (filesystem + git command, no database): service stores
-// edges in PostgreSQL and resolves artifact identities when profiling a task.
+// The package accesses only the filesystem and git command, with no database:
+// service stores edges in PostgreSQL and resolves artifact identities when
+// profiling a task.
 package codegraph
 
 import (
@@ -25,6 +26,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/context-broker/context-broker/internal/codegraph/tsindex"
 )
 
 // Edge is one directed relationship between two artifact refs.
@@ -39,12 +42,15 @@ type Edge struct {
 
 // BuildStats summarizes what an indexer run found.
 type BuildStats struct {
-	Files         int  `json:"files"`
-	Imports       int  `json:"imports"`
-	TestLinks     int  `json:"test_links"`
-	CoChangeEdges int  `json:"co_change_edges"`
-	GitUsed       bool `json:"git_used"`
-	SkippedFiles  int  `json:"skipped_files"`
+	Files          int  `json:"files"`
+	Imports        int  `json:"imports"`
+	TestLinks      int  `json:"test_links"`
+	CoChangeEdges  int  `json:"co_change_edges"`
+	Symbols        int  `json:"symbols"`
+	ReferenceEdges int  `json:"reference_edges"`
+	TreeSitter     bool `json:"tree_sitter"`
+	GitUsed        bool `json:"git_used"`
+	SkippedFiles   int  `json:"skipped_files"`
 }
 
 // Graph is the result of scanning a checkout.
@@ -233,6 +239,19 @@ func Build(opts Options) (*Graph, error) {
 	sort.Strings(rels)
 	acc := newEdgeAccumulator()
 
+	// Tree-sitter semantic pass: extract definitions/references per file and
+	// link cross-file references within the same language family. When built
+	// without CGO, tsindex.Analyze returns Available=false and this is a no-op.
+	tsInput := make([]tsindex.File, 0, len(rels))
+	for _, rel := range rels {
+		f := files[rel]
+		tsInput = append(tsInput, tsindex.File{Rel: rel, Ext: f.ext, Content: f.content})
+	}
+	tsResult := tsindex.Analyze(tsInput)
+	stats.TreeSitter = tsResult.Available
+	stats.Symbols = tsResult.Symbols
+	addSemanticReferenceEdges(acc, files, tsResult)
+
 	// Sort modules by descending directory depth so nested go.mod wins.
 	sort.SliceStable(modules, func(i, j int) bool { return len(modules[i].dir) > len(modules[j].dir) })
 
@@ -300,7 +319,7 @@ func Build(opts Options) (*Graph, error) {
 
 	edges := acc.sorted()
 	// Recount after dedupe so stats reflect stored edges.
-	stats.Imports, stats.TestLinks, stats.CoChangeEdges = 0, 0, 0
+	stats.Imports, stats.TestLinks, stats.CoChangeEdges, stats.ReferenceEdges = 0, 0, 0, 0
 	for _, e := range edges {
 		switch e.Kind {
 		case "imports":
@@ -309,6 +328,8 @@ func Build(opts Options) (*Graph, error) {
 			stats.TestLinks++
 		case "co_change":
 			stats.CoChangeEdges++
+		case "reference":
+			stats.ReferenceEdges++
 		}
 	}
 	_ = importCount

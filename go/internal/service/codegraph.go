@@ -50,13 +50,25 @@ func (s *Service) RebuildCodeGraph(ctx context.Context, workspaceID, root, repoR
 		return nil, apperr.Validation("code graph build failed: "+err.Error(), nil)
 	}
 	err = s.WithTx(ctx, func(tx pgx.Tx) error {
+		// Built-in edges (heuristics + tree-sitter) are replaced for this
+		// repo_ref; externally upserted symbol/reference/related edges are kept.
 		if _, err := tx.Exec(ctx, `DELETE FROM code_edges
-			WHERE workspace_id=$1 AND kind IN ('imports','test_of','co_change')
-			  AND (left(from_ref, length($2))=$2 OR left(to_ref, length($2))=$2)`, workspaceID, graph.RepoRef); err != nil {
+			WHERE workspace_id=$1
+			  AND (left(from_ref, length($2))=$2 OR left(to_ref, length($2))=$2)
+			  AND (kind IN ('imports','test_of','co_change') OR evidence->>'tool' = 'tree-sitter')`,
+			workspaceID, graph.RepoRef); err != nil {
 			return err
 		}
 		for _, e := range graph.Edges {
-			if err := upsertCodeEdge(ctx, tx, workspaceID, e); err != nil {
+			var err error
+			if codeEdgeTool(e) == "tree-sitter" {
+				// Never overwrite an external (LSP/SCIP/manual) edge that has
+				// the same from/to/kind pair.
+				err = insertCodeEdgeIfAbsent(ctx, tx, workspaceID, e)
+			} else {
+				err = upsertCodeEdge(ctx, tx, workspaceID, e)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -72,9 +84,35 @@ func (s *Service) RebuildCodeGraph(ctx context.Context, workspaceID, root, repoR
 		"imports":         graph.Stats.Imports,
 		"test_links":      graph.Stats.TestLinks,
 		"co_change_edges": graph.Stats.CoChangeEdges,
+		"symbols":         graph.Stats.Symbols,
+		"reference_edges": graph.Stats.ReferenceEdges,
+		"tree_sitter":     graph.Stats.TreeSitter,
 		"git_used":        graph.Stats.GitUsed,
 		"skipped_files":   graph.Stats.SkippedFiles,
 	}, nil
+}
+
+func codeEdgeTool(e codegraph.Edge) string {
+	if e.Evidence == nil {
+		return ""
+	}
+	if tool, ok := e.Evidence["tool"].(string); ok {
+		return tool
+	}
+	return ""
+}
+
+func insertCodeEdgeIfAbsent(ctx context.Context, q DBTX, workspaceID string, e codegraph.Edge) error {
+	evidence := e.Evidence
+	if evidence == nil {
+		evidence = map[string]any{}
+	}
+	_, err := q.Exec(ctx, `INSERT INTO code_edges
+		(workspace_id, from_ref, to_ref, kind, weight, confidence, evidence, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,now())
+		ON CONFLICT (workspace_id, from_ref, to_ref, kind) DO NOTHING`,
+		workspaceID, e.FromRef, e.ToRef, e.Kind, e.Weight, e.Confidence, string(mustJSON(evidence)))
+	return err
 }
 
 func upsertCodeEdge(ctx context.Context, q DBTX, workspaceID string, e codegraph.Edge) error {
@@ -92,9 +130,9 @@ func upsertCodeEdge(ctx context.Context, q DBTX, workspaceID string, e codegraph
 	return err
 }
 
-// UpsertCodeEdges inserts or updates external edges (LSP/SCIP/tree-sitter or
+// UpsertCodeEdges inserts or updates external edges (LSP/SCIP/other indexers or
 // manual). Auto-derived edges from RebuildCodeGraph are replaced only for their
-// own kinds, so manual edges survive rebuilds.
+// own kinds/tool, so external edges survive rebuilds.
 func (s *Service) UpsertCodeEdges(ctx context.Context, workspaceID string, in domain.CodeEdgeBatchInput) (int, error) {
 	if len(in.Edges) < 1 || len(in.Edges) > 2000 {
 		return 0, apperr.Validation("edges must contain 1..2000 items", nil)
