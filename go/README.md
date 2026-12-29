@@ -634,6 +634,7 @@ curl -X POST http://127.0.0.1:8787/v1/adapters/hooks/$SESSION_ID \
 - **Доверие.** Admin/ingest-токен может заявлять `hooks|gateway|sdk` (и тогда cache confidence = 0.6). Session-токен может обращаться к адаптеру только для своей сессии, но его события принудительно понижаются до `self_report` (confidence 0.4; hot-контекст не даёт `AFFINITY_HOT`, только `AFFINITY_FRESH`). Чужая сессия → `403`.
 - **Один батч — одна ревизия.** Как и `context-events`, пачка событий увеличивает `manifest_revision` на 1 (только если были применённые события). Если все события `ignored`/`unmatched`, ревизия не меняется.
 - **Совместимость с Claude Code / OpenHands / своим gateway.** Достаточно настроить хук на POST в `/v1/adapters/hooks/{sessionId}` и передавать имя инструмента, `file_path` и (опционально) usage — либо отправлять уже нормализованные события `usage`/`compaction`/`reset`. Пример payload выше покрывает основной цикл: чтение → запись → usage → компакция.
+- **Готовый плагин для OpenCode:** `integrations/opencode-context-broker` (ESM без зависимостей). Подключается в `~/.config/opencode/opencode.jsonc` через `"plugin": [["file:///.../integrations/opencode-context-broker/src/index.js", {...}]]`, слушает `tool.execute.after` (`read`/`edit`/`write`/`apply_patch`), `message.updated` (usage завершённых сообщений) и `session.compacted`, а на `session.idle` сбрасывает очередь. Настройка и ограничения — в `integrations/opencode-context-broker/README.md`.
 
 ### 2.11. Граф кода и автопрофиль `context_needs`
 
