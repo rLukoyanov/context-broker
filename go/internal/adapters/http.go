@@ -34,24 +34,43 @@ type PollResult struct {
 // HTTPPoller fetches a JSON task feed over HTTP, maps each item into the
 // normalized adapter task shape and upserts it into the target pool.
 type HTTPPoller struct {
-	cfg    HTTPConfig
-	svc    *service.Service
-	client *http.Client
+	cfg         HTTPConfig
+	svc         *service.Service
+	client      *http.Client
+	workspaceID string
 }
 
-// NewHTTPPoller validates cfg and builds a poller bound to svc.
+// NewHTTPPoller validates cfg and builds a poller bound to svc. Tasks are
+// imported into svc.Cfg.WorkspaceID (static config-file adapters).
 func NewHTTPPoller(svc *service.Service, cfg HTTPConfig) (*HTTPPoller, error) {
 	if svc == nil {
 		return nil, fmt.Errorf("adapter %q: service is required", cfg.Name)
 	}
+	return newHTTPPoller(svc, cfg, svc.Cfg.WorkspaceID)
+}
+
+// NewHTTPPollerForWorkspace builds a poller importing tasks into an explicit
+// workspace (DB-managed adapters can belong to any workspace).
+func NewHTTPPollerForWorkspace(svc *service.Service, cfg HTTPConfig, workspaceID string) (*HTTPPoller, error) {
+	if svc == nil {
+		return nil, fmt.Errorf("adapter %q: service is required", cfg.Name)
+	}
+	if workspaceID == "" {
+		workspaceID = svc.Cfg.WorkspaceID
+	}
+	return newHTTPPoller(svc, cfg, workspaceID)
+}
+
+func newHTTPPoller(svc *service.Service, cfg HTTPConfig, workspaceID string) (*HTTPPoller, error) {
 	normalized, err := cfg.normalize()
 	if err != nil {
 		return nil, err
 	}
 	return &HTTPPoller{
-		cfg:    normalized,
-		svc:    svc,
-		client: &http.Client{Timeout: time.Duration(normalized.TimeoutSeconds) * time.Second},
+		cfg:         normalized,
+		svc:         svc,
+		client:      &http.Client{Timeout: time.Duration(normalized.TimeoutSeconds) * time.Second},
+		workspaceID: workspaceID,
 	}, nil
 }
 
@@ -84,7 +103,11 @@ func (p *HTTPPoller) PollOnce(ctx context.Context) (PollResult, error) {
 			res.Failed++
 			continue
 		}
-		_, action, err := p.svc.UpsertExternalTask(ctx, p.svc.Cfg.WorkspaceID, input)
+		workspaceID := p.workspaceID
+		if workspaceID == "" {
+			workspaceID = p.svc.Cfg.WorkspaceID
+		}
+		_, action, err := p.svc.UpsertExternalTask(ctx, workspaceID, input)
 		if err != nil {
 			res.Failed++
 			continue

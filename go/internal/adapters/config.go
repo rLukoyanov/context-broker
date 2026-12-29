@@ -34,6 +34,7 @@ type HTTPConfig struct {
 	Type            string            `json:"type,omitempty"` // "http" (default)
 	PoolID          string            `json:"pool_id"`
 	URL             string            `json:"url"`
+	Path            string            `json:"path,omitempty"`   // local OpenSpec project path (type=openspec)
 	Method          string            `json:"method,omitempty"` // GET (default) or POST
 	Body            json.RawMessage   `json:"body,omitempty"`   // JSON request body for POST (linear gets a default GraphQL query)
 	Headers         map[string]string `json:"headers,omitempty"`
@@ -56,7 +57,7 @@ func (c HTTPConfig) normalize() (HTTPConfig, error) {
 	}
 	c.Type = strings.ToLower(strings.TrimSpace(c.Type))
 	if !supportedAdapterType(c.Type) {
-		return c, fmt.Errorf("adapter %q: unsupported type %q (supported: http, github, jira, linear, sentry)", c.Name, c.Type)
+		return c, fmt.Errorf("adapter %q: unsupported type %q (supported: http, github, jira, linear, sentry, openspec)", c.Name, c.Type)
 	}
 	if !sourceNameRe.MatchString(c.Name) {
 		return c, fmt.Errorf("adapter name %q: must match %s", c.Name, sourceNameRe.String())
@@ -65,37 +66,54 @@ func (c HTTPConfig) normalize() (HTTPConfig, error) {
 	if c.PoolID == "" {
 		return c, fmt.Errorf("adapter %q: pool_id is required", c.Name)
 	}
-	c.URL = strings.TrimSpace(c.URL)
-	u, err := url.Parse(c.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return c, fmt.Errorf("adapter %q: url must be an absolute http(s) URL", c.Name)
-	}
-	if c.Method == "" {
-		if c.Type == "linear" {
-			c.Method = "POST"
-		} else {
-			c.Method = "GET"
+	if c.Type == "openspec" {
+		c.Path = strings.TrimSpace(c.Path)
+		if c.Path == "" {
+			return c, fmt.Errorf("adapter %q: path is required for openspec adapter", c.Name)
 		}
-	}
-	c.Method = strings.ToUpper(strings.TrimSpace(c.Method))
-	if c.Method != "GET" && c.Method != "POST" {
-		return c, fmt.Errorf("adapter %q: method must be GET or POST", c.Name)
-	}
-	c.Body = bytes.TrimSpace(c.Body)
-	if len(c.Body) > 64<<10 {
-		return c, fmt.Errorf("adapter %q: body exceeds 65536 bytes", c.Name)
-	}
-	if c.Method == "GET" && len(c.Body) > 0 {
-		return c, fmt.Errorf("adapter %q: body is only allowed with method POST", c.Name)
-	}
-	if c.Type == "linear" && len(c.Body) == 0 {
-		c.Body = json.RawMessage(linearIssuesQuery)
-	}
-	if c.Method == "POST" && len(c.Body) == 0 {
-		return c, fmt.Errorf("adapter %q: POST requires a body", c.Name)
-	}
-	if len(c.Body) > 0 && !json.Valid(c.Body) {
-		return c, fmt.Errorf("adapter %q: body must be valid JSON", c.Name)
+		if m := strings.ToUpper(strings.TrimSpace(c.Method)); m != "" && m != "GET" {
+			return c, fmt.Errorf("adapter %q: method must be GET for openspec adapter", c.Name)
+		}
+		c.Method = "GET"
+		c.Body = nil
+		c.URL = strings.TrimSpace(c.URL)
+	} else {
+		c.Path = strings.TrimSpace(c.Path)
+		if c.Path != "" {
+			return c, fmt.Errorf("adapter %q: path is only supported for type openspec", c.Name)
+		}
+		c.URL = strings.TrimSpace(c.URL)
+		u, err := url.Parse(c.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return c, fmt.Errorf("adapter %q: url must be an absolute http(s) URL", c.Name)
+		}
+		if c.Method == "" {
+			if c.Type == "linear" {
+				c.Method = "POST"
+			} else {
+				c.Method = "GET"
+			}
+		}
+		c.Method = strings.ToUpper(strings.TrimSpace(c.Method))
+		if c.Method != "GET" && c.Method != "POST" {
+			return c, fmt.Errorf("adapter %q: method must be GET or POST", c.Name)
+		}
+		c.Body = bytes.TrimSpace(c.Body)
+		if len(c.Body) > 64<<10 {
+			return c, fmt.Errorf("adapter %q: body exceeds 65536 bytes", c.Name)
+		}
+		if c.Method == "GET" && len(c.Body) > 0 {
+			return c, fmt.Errorf("adapter %q: body is only allowed with method POST", c.Name)
+		}
+		if c.Type == "linear" && len(c.Body) == 0 {
+			c.Body = json.RawMessage(linearIssuesQuery)
+		}
+		if c.Method == "POST" && len(c.Body) == 0 {
+			return c, fmt.Errorf("adapter %q: POST requires a body", c.Name)
+		}
+		if len(c.Body) > 0 && !json.Valid(c.Body) {
+			return c, fmt.Errorf("adapter %q: body must be valid JSON", c.Name)
+		}
 	}
 	if c.Source == "" {
 		if c.Type == "http" {
