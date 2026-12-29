@@ -1,6 +1,6 @@
 # Context Broker — Go implementation (MVP)
 
-Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач (HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры, раздел 2.9) V1 hooks/gateway адаптер телеметрии с отдельным ingest-токеном (раздел 2.10) граф кода с автопрофилем `context_needs` (раздел 2.11) shadow/baseline политики (раздел 2.12), отчёт эксперимента (2.13) автоматическое A/B-разбиение с guardrail-порогами (2.14), batch-планировщик (2.15), встроенный read-only dashboard (2.16) и handoff/retire с версионируемыми пакетами состояния сессии (2.17).
+Go-реализация Context Broker: брокер pull-задач для AI-агентов, который выдаёт агенту следующую задачу с учётом уже загруженного в его контекст, удерживает lease с fencing-токеном, проверяет evidence и считает метрики (стоимость, pass rate, rework rate, p50/p95 ожидания). Контракт полностью совпадает с TypeScript-эталоном из `../src`, документацией `../docs/API_MCP_SPEC.md`, `../docs/PRD.md` и тестами `../tests`. Сверх базового MVP в Go добавлены адаптеры задач (HTTP push-эндпоинты и настраиваемые HTTP pull-поллеры, раздел 2.9) V1 hooks/gateway адаптер телеметрии с отдельным ingest-токеном (раздел 2.10) граф кода с автопрофилем `context_needs` (раздел 2.11) shadow/baseline политики (раздел 2.12), отчёт эксперимента (2.13) автоматическое A/B-разбиение с guardrail-порогами (2.14), batch-планировщик (2.15), встроенный dashboard (2.16; метрики + управление адаптерами) и handoff/retire с версионируемыми пакетами состояния сессии (2.17).
 
 Go-сервис самодостаточен: для работы нужны только бинарник и PostgreSQL. Node.js/TypeScript в рантайме не используются.
 
@@ -263,7 +263,8 @@ curl "http://127.0.0.1:8787/v1/sessions/$SID/prefetch?limit=3" \
 | `GET /dashboard` | без auth (статика; API-запросы требуют admin-токен в браузере) | Read-only веб-дашборд: CVT, pass/rework, wait, токены, эксперименты, задачи, пулы (раздел 2.16) |
 | `POST /v1/pools`, `GET /v1/pools`, `GET /v1/pools/{id}`, `PATCH /v1/pools/{id}` | admin | Пулы; PATCH требует `If-Match` (иначе `428 PRECONDITION_REQUIRED`), при несовпадении `412 REVISION_MISMATCH` |
 | `POST /v1/tasks`, `GET /v1/tasks`, `GET /v1/tasks/{id}`, `PATCH /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel` | admin | Задачи; PATCH только для `blocked/ready` и с `If-Match`; фильтры списка `pool_id`, `status`, `capability`, `source`, `external_id`, `limit`, `cursor` |
-| `POST /v1/adapters/http/tasks`, `POST /v1/adapters/http/tasks/batch`, `POST /v1/adapters/http/tasks/cancel`, `GET /v1/adapters` | admin | HTTP push-адаптер задач, отмена внешней задачи, статус настроенных pull-адаптеров (раздел 2.9) |
+| `POST /v1/adapters/http/tasks`, `POST /v1/adapters/http/tasks/batch`, `POST /v1/adapters/http/tasks/cancel`, `GET /v1/adapters` | admin | HTTP push-адаптер задач, отмена внешней задачи, статус всех pull-адаптеров (статические + из БД) (разделы 2.9, 2.9.4) |
+| `GET/POST /v1/adapters/pull`, `GET/PUT/DELETE /v1/adapters/pull/{id}`, `POST /v1/adapters/pull/{id}/run` | admin | Управление pull-адаптерами из UI/API: создать, изменить, включить/выключить, удалить, запустить опрос сейчас (раздел 2.9.4) |
 | `POST /v1/adapters/hooks/{sessionId}` | admin / ingest / владелец сессии | V1 hooks/gateway адаптер телеметрии: tool calls, usage, compaction → манифест и usage (раздел 2.10) |
 | `POST /v1/code-graph/build`, `POST/GET /v1/code-graph/edges`, `POST /v1/tasks/{taskId}/profile` | admin | Граф кода: индексация checkout, внешние LSP/SCIP/manual рёбра, автопрофиль `context_needs` (раздел 2.11) |
 | `GET/PUT /v1/sessions/{id}/context-manifest`, `POST /v1/sessions/{id}/context-events` | admin / ingest (телеметрия) / владелец | Ingest-токен допущен только к телеметрии; source `gateway/hooks/sdk` разрешён только admin/ingest |
@@ -529,6 +530,65 @@ Pull-адаптеры умеют не только generic JSON (`type: "http"`)
 - `defaults` подставляют отсутствующие поля (например, `capabilities`, `verification`, `auto_profile`, `write_scope`), `field_map` может переопределить любое поле по пути в исходном JSON провайдера (например, `"title": "fields.summary"`);
 - авторизация передаётся через `headers` (GitHub: `Bearer <pat>`, Jira: `Basic <base64(email:token)>`, Linear: `Authorization: <api_key>`, Sentry: `Bearer <token>`); заголовки не попадают в `GET /v1/adapters` и логи;
 - двусторонней синхронизации статусов нет: задачи создаются/обновляются в брокере, а закрытие в трекере можно транслировать через `POST /v1/adapters/http/tasks/cancel`.
+
+#### 2.9.4. Pull-адаптеры через API/UI (`pull_adapters`)
+
+Кроме статических адаптеров из `CB_ADAPTERS_FILE` / `CB_ADAPTERS_JSON`, адаптеры можно добавлять во время работы через дашборд или REST. Они хранятся в таблице `pull_adapters` (миграция `0008_pull_adapters.sql`) и обслуживаются тем же `adapters.Manager`: фоновый watcher раз в ~2 с синхронизирует БД с запущенными поллерами; CRUD-хендлеры дополнительно триггерят синхронизацию сразу. Статические адаптеры остаются read-only (`managed: false`, `id` отсутствует).
+
+Эндпоинты (admin):
+- `GET /v1/adapters/pull` — список сохранённых адаптеров (safe-view: `headers_set` содержит только имена заголовков, значения токенов никогда не возвращаются);
+- `POST /v1/adapters/pull` — создать; тело как у `HTTPConfig` (раздел 2.9.2) + `pool_id`; тип/метод/`tasks_path`/`source`/`body` нормализуются по правилам коннекторов (`github`/`jira`/`linear`/`sentry`/`http`);
+- `GET /v1/adapters/pull/{id}` — получить;
+- `PUT /v1/adapters/pull/{id}` — заменить конфиг; **если `headers` отсутствует/null — сохранённые заголовки остаются**, явный `{}` их очищает; `enabled` null сохраняет текущее значение; `revision` растёт;
+- `DELETE /v1/adapters/pull/{id}` — удалить (поллер останавливается, уже импортированные задачи остаются);
+- `POST /v1/adapters/pull/{id}/run` — синхронно выполнить один опрос и вернуть runtime `Status` (`fetched/created/updated/unchanged/failed/last_error`).
+
+```bash
+curl -X POST http://127.0.0.1:8787/v1/adapters/pull \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "name": "github-shop", "type": "github", "pool_id": "pool_backend",
+    "url": "https://api.github.com/repos/acme/shop/issues?state=open",
+    "headers": {"Authorization": "Bearer ghp_..."},
+    "interval_seconds": 30,
+    "defaults": {"capabilities": ["repo:shop", "lang:go"], "verification": {"mode": "evidence", "required_evidence": ["tests"]}}
+  }'
+```
+
+Правила:
+- `name` уникален в workspace (`409 ADAPTER_NAME_CONFLICT`); `pool_id` должен существовать в workspace (`404`); невалидный тип/URL/метод/тело — `422 VALIDATION_ERROR` (та же нормализация `adapters.NormalizeConfig`, что для файла конфига);
+- `GET /v1/adapters` объединяет статические и DB-адаптеры; поля `id` и `managed` показывают, что можно редактировать/удалять через API/UI; `enabled: false` останавливает фоновый поллер, но адаптер остаётся в списке и доступен для `run` и повторного включения;
+- задачи из DB-адаптера импортируются в workspace адаптера (не только в `CB_WORKSPACE_ID`), с идемпотентным upsert по `(source, external_id)`;
+- секреты (`headers`) хранятся в JSONB и не логируются; ответы API содержат только `headers_set`. Передавайте API только по доверенному контуру/TLS.
+
+В UI дашборда (`/dashboard`, раздел 2.16) есть секция **«Адаптеры проектов»**: таблица со статусом, последним запуском и ошибками; кнопки «Добавить адаптер», «Проверить», «Изменить», «Выключить/Включить», «Удалить». Форма поддерживает название, тип (`http`/GitHub/Jira/Linear/Sentry), пул, URL, source, интервал/таймаут, путь к задачам, capabilities, `Authorization`, дополнительные заголовки JSON и defaults JSON; при редактировании секреты не показываются, а пустые поля заголовков сохраняют текущие значения.
+
+Ограничения: watcher синхронизирует БД каждые ~2 с (не мгновенно между репликами); при нескольких репликах каждый процесс опрашивает DB-адаптеры (как и статические), отдельной leader-election/очереди нет; `field_map`/`body` в UI не редактируются (сохраняются при изменении/включении существующего адаптера, задаются через API); история изменений адаптера не ведётся (только audit log admin-мутаций).
+
+#### 2.9.5. OpenSpec адаптер (локальные `openspec/changes/*/tasks.md`)
+
+Встроенный тип `openspec` читает задачи прямо с локального диска (без HTTP-сервера и промежуточного скрипта). Конфиг: `"type": "openspec"`, `"path": "/path/to/project"` (корень проекта, где лежит `openspec/`, либо сам каталог `openspec/`), `pool_id`, при необходимости `source` (по умолчанию `openspec`), `interval_seconds`, `defaults` (например `capabilities`, `verification`, `auto_profile`, `write_scope`); `url`/`method`/`headers` не используются. В UI при выборе типа **OpenSpec** поле URL скрывается и появляется «Путь к проекту OpenSpec».
+
+Что импортируется:
+- файлы `<path>/openspec/changes/<change>/tasks.md` (скрытые каталоги и `archive/` пропускаются);
+- только открытые чекбоксы `- [ ]` / `* [ ]`; отмеченные `- [x]` не импортируются;
+- `external_id = <change>:<task-number>` (например `add-login:1.1`), а для пунктов без номера — `<change>:line<номер строки>`;
+- `title` — текст пункта без номера, `goal` — `OpenSpec change`, `Section`, текст задачи и excerpt из `proposal.md` (fallback `design.md`, до ~1600 символов);
+- `metadata` (в задаче — `external_metadata`): `openspec_change`, `openspec_section`, `openspec_task`, `openspec_file` (например `add-login/tasks.md`), `openspec_files` (найденные в тексте задачи пути);
+- **авто-контекст:** если в тексте задачи упомянуты файлы (`src/auth/service.ts` или в бэктиках), адаптер нормализует пути и ищет зарегистрированные артефакты по точному `ref` или суффиксу `.../<path>`; для найденных файлов добавляются `context_needs` (`necessity=must`, `operation=edit` для глаголов add/create/implement/update/fix/... иначе `read`) и `write_scope` для edit-задач. Это даёт context-политике реальную привязку к контексту и позволяет экономить токены на повторных чтениях;
+- повторный опрос идемпотентен (upsert по `(source, external_id)`), новые пункты добавляются, изменённые обновляются, неизменённые остаются `unchanged`.
+
+```bash
+curl -X POST http://127.0.0.1:8787/v1/adapters/pull \
+  -H "Authorization: Bearer $CB_ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "name": "openspec-login", "type": "openspec", "pool_id": "pool_backend",
+    "path": "/Users/me/project", "interval_seconds": 60,
+    "defaults": {"capabilities": ["testing"], "verification": {"mode": "evidence", "required_evidence": ["tests"]}}
+  }'
+```
+
+В БД добавлена колонка `path` (миграция `0009_pull_adapters_path.sql`). Ограничения: при отметке `- [x]` уже импортированная задача в брокере не отменяется и не закрывается автоматически (как и исчезнувшие элементы HTTP-фида) — её нужно завершить/отменить через API; вложенные списки и нестандартные форматы `tasks.md` не парсятся; путь читается процессом `context-broker` (нужен доступ к файловой системе проекта на хосте/в контейнере).
 
 ### 2.10. V1 hooks/gateway адаптер телеметрии и ingest-токен
 
@@ -854,9 +914,9 @@ curl -X POST http://127.0.0.1:8787/v1/batch-planner/plan \
 
 Ограничения текущей версии: план не резервирует задачи и не интегрирован в `next_task` (нужен отдельный dispatcher/apply-режим); один слот на сессию; эвристика локального поиска, а не точный min-cost flow/CP-SAT; MCP-инструмента для batch planner нет (только admin REST).
 
-### 2.16. Read-only dashboard (`GET /dashboard`)
+### 2.16. Dashboard (`GET /dashboard`)
 
-В бинарник встроена минимальная read-only веб-страница (`internal/dashboard`, один self-contained HTML без CDN и внешних зависимостей). Она не отдаёт admin-токен в HTML: оператор вводит токен в браузере (хранится в `sessionStorage`), после чего страница сама вызывает только GET-эндпоинты.
+В бинарник встроена веб-страница (`internal/dashboard`, один self-contained HTML без CDN и внешних зависимостей). Она не отдаёт admin-токен в HTML: оператор вводит токен в браузере (хранится в `sessionStorage`). Метрики читаются только через GET-эндпоинты, а раздел адаптеров умеет создавать/изменять/удалять pull-адаптеры через `/v1/adapters/pull`.
 
 ```text
 http://127.0.0.1:8787/dashboard
@@ -865,10 +925,11 @@ http://127.0.0.1:8787/dashboard
 Что показывает:
 - **Hero-показатель «Сэкономлено токенов»:** только итоговое число из `/v1/metrics/savings` (`saved.estimated_total_tokens`) за выбранное окно, без таблиц сравнения; при недостатке данных — `—` и нейтральное пояснение, при отрицательной экономии фон меняется на красный.
 - **Токены модели:** горизонтальные бары по `uncached_input`, `cache_read`, `cache_write`, `output`, всего токенов и токенов на задачу.
+- **Адаптеры проектов:** таблица статических и DB-адаптеров (`/v1/adapters` + `/v1/adapters/pull`) со статусом, последним запуском и ошибками; форма добавления/редактирования (включая тип **OpenSpec** с локальным путём к проекту, §2.9.5), кнопки «Проверить», «Выключить/Включить», «Удалить» (§2.9.4).
 - **Последние задачи и пулы:** распределение последних 100 задач по статусам, таблица последних задач, список пулов и их лимиты.
 - **Управление:** admin-токен, окно (1 ч / 6 ч / 24 ч / 7 д / 30 д), фильтр по пулу; тёмная боковая панель и крупный hero-блок с числом сэкономленных токенов.
 
-Безопасность: страница отдаётся с `Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`. Dashboard ничего не мутирует (только GET-запросы к API). Для доступа к API всё равно нужен admin-токен; для внешнего контура ставьте TLS/прокси.
+Безопасность: страница отдаётся с `Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`. Метрики запрашиваются только GET-запросами; мутации возможны только в разделе адаптеров (`/v1/adapters/pull`). Для доступа к API всё равно нужен admin-токен; для внешнего контура ставьте TLS/прокси.
 
 ### 2.17. Handoff / retire сессии (V2)
 
@@ -975,7 +1036,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 72 теста:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 76 тестов:
 
 - `internal/domain/scoring_test.go` (7): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback; blend эмпирического `p_success` (формула, снижение при плохой истории, игнорирование в fallback).
 - `internal/config/learning_test.go` (1): `ParseLearnedPSuccess` — дефолты, blend, невалидные mode/prior/min_samples.
@@ -996,8 +1057,10 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
 - `internal/httpapi/concurrency_test.go` (1): 15 одновременных `next_task` с разными ключами (больше размера основного пула БД) и 12 одновременных запросов с одним ключом — проверка отсутствия взаимной блокировки lock-пула, уникальности lease и корректного replay.
 - `internal/adapters/adapters_test.go` (4): дефолты и валидация конфига pull-адаптеров, загрузка inline/файла, разрешение путей `field_map` (включая индексы массивов), маппинг элемента фида с `defaults`, авто-`external_id` и числовыми ID.
+- `internal/adapters/openspec_test.go` (1): парсер OpenSpec — открытые `- [ ]` из `openspec/changes/*/tasks.md`, пропуск `- [x]` и `archive/`, `external_id` с номером/`lineN`, goal с section+proposal, metadata, путь к корню и к каталогу `openspec/`, ошибка отсутствующего пути; нормализация `type=openspec` (path обязателен, url/method/headers не нужны).
 - `internal/adapters/connectors_test.go` (3): дефолты/валидация коннекторов (метод, source, tasks_path, встроенный GraphQL для Linear, POST body); маппинг GitHub/Jira (ADF)/Linear/Sentry в `ExternalTaskInput` (id, url, goal, priority, metadata) и пропуск GitHub PR; fetch через httptest с проверкой пути, метода, тела и заголовков для всех четырёх провайдеров.
 - `internal/httpapi/adapters_test.go` (2): HTTP push — создание/обновление по `(source, external_id)`, независимость источников, `unchanged` для leased/cancelled без перезаписи, внешняя отмена с отзывом lease, валидация/авторизация, батч с частичными ошибками, `GET /v1/adapters`; HTTP pull — импорт фида с `field_map`/`defaults`, идемпотентный повторный опрос без revision bump, устойчивость к битому элементу, ошибка авторизации у источника, фоновый `Manager` и статус адаптера через `GET /v1/adapters`.
+- `internal/httpapi/pull_adapters_test.go` (3): CRUD DB-адаптеров — нормализация коннекторов, `headers_set` без утечки секрета, сохранение заголовков при `PUT` без `headers`, очистка `{}`, конфликт имени/валидация/404 для пула/403 для session-токена; управляемый адаптер в `Manager` — disabled не стартует, `run` импортирует идемпотентно, включение запускает фоновый поллер и подхватывает новые элементы, удаление убирает адаптер из статусов и сохраняет задачи; OpenSpec-адаптер через API/Manager импортирует открытые задачи с metadata/goal, автоматически матчит упомянутый в задаче файл с зарегистрированным артефактом и добавляет `context_needs`+`write_scope`, повторный `/run` после добавления пункта даёт `created=1, unchanged=2`, путь обязателен (`422`).
 - `internal/service/hooks_test.go` (2): маппинг `file_path + repo_root + repo_ref` → ref артефакта (включая Windows-пути, относительные пути, пути вне checkout) и классификация хостов/инструментов (`PostToolUse`/`post_tool_use`, read/write/edit, action override).
 - `internal/codegraph/codegraph_test.go` (2): индексация импортов Go/Python/JS/TS, test links, git co-change (реальный временный git-репозиторий), профилирование seeds по `write_scope`/тексту/префиксу, BFS глубины 2, confidence/порядок, `min_confidence`/`max_needs`, внешние symbol-рёбра.
 - `internal/httpapi/experiment_auto_test.go` (2): auto-назначение 50/50 (`auto_treatment`→`context`, `auto_control`→`baseline`), явные сессии остаются `explicit`, `GET /v1/experiments/status` в фазе `collecting`; guardrail-блокировка treatment при `CVT_ratio > max_cvt_ratio`, проверка `checks`/`metrics`, новые auto-сессии получают `baseline` + `auto_guardrail`, счётчики `assignments`.
@@ -1039,7 +1102,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - **Handoff/retire добавлен в Go-версию** (в TS-эталоне его нет): пакет — компактное состояние (frame, версии артефактов, последние задачи, бюджет, заметки/ссылки), без сжатия диалога и без LLM-саммари; автозапуск по заполнению контекста не реализован.
 - **Граф кода и автопрофиль добавлены только в Go-версию** (в TS-эталоне их нет). Встроенный индексатор — эвристический: импорты Go/Python/JS/TS, test links по именам, git co-change; AST/tree-sitter/LSP/SCIP не запускаются, для них предусмотрен импорт рёбер через `POST /v1/code-graph/edges`. Профиль — рекомендация с confidence, а не замена ручному `context_needs`; `auto_profile` по умолчанию выключен.
 - **Hooks/gateway адаптер и ingest-токен добавлены только в Go-версию** (в TS-эталоне их нет). Адаптер generic: эвристики распознавания инструментов покрывают распространённые имена (`Read`, `Edit`, `Write`, `MultiEdit`, `apply_patch`, ...), для остальных инструментов используйте явные `action`/`artifact_*`; реальные метрики prompt cache провайдера по-прежнему не считываются (cache_state — заявленный хук), автоматической настройки хуков в Claude Code/OpenHands нет — хук настраивается на стороне harness.
-- **Адаптеры задач добавлены только в Go-версию** (в TS-эталоне их нет). Реализованы generic HTTP push и HTTP pull, а также встроенные коннекторы GitHub Issues, Jira, Linear и Sentry (маппинг полей, приоритетов и метаданных; 2.9.3). Двусторонней синхронизации статусов (кроме `cancel` и обновления очереди) нет; пагинация и rate-limit/retry провайдеров не реализованы — коннектор делает один запрос за тик и импортирует то, что вернул провайдер. Push-эндпоинты используют admin-токен (отдельного ingest-токена `cb_ing_` пока нет). Pull-адаптеры работают в процессе `cmd/context-broker`; при нескольких репликах они опрашивают источник параллельно (это безопасно благодаря upsert по `(source, external_id)`, но создаёт лишние запросы). Автоматической отмены задач, исчезнувших из фида, нет — для этого нужно явно вызвать `POST /v1/adapters/http/tasks/cancel`.
+- **Адаптеры задач добавлены только в Go-версию** (в TS-эталоне их нет). Реализованы generic HTTP push и HTTP pull, встроенные коннекторы GitHub Issues, Jira, Linear и Sentry (маппинг полей, приоритетов и метаданных; 2.9.3), DB-managed pull-адаптеры, добавляемые через API/UI с динамическим запуском/остановкой поллеров (2.9.4; без leader-election между репликами), и локальный OpenSpec-адаптер, читающий `openspec/changes/*/tasks.md` (2.9.5; только открытые `- [ ]`, без авто-отмены отмеченных задач). Двусторонней синхронизации статусов (кроме `cancel` и обновления очереди) нет; пагинация и rate-limit/retry провайдеров не реализованы — коннектор делает один запрос за тик и импортирует то, что вернул провайдер. Push-эндпоинты используют admin-токен (отдельного ingest-токена `cb_ing_` пока нет). Pull-адаптеры работают в процессе `cmd/context-broker`; при нескольких репликах они опрашивают источник параллельно (это безопасно благодаря upsert по `(source, external_id)`, но создаёт лишние запросы). Автоматической отмены задач, исчезнувших из фида, нет — для этого нужно явно вызвать `POST /v1/adapters/http/tasks/cancel`.
 - **Не входит в MVP** (согласно промпту): UI/дашборд, batch-планировщик, ML/bandit, handoff/retire, prefetch, OAuth/SSO, перенос `eval/` и `pilot/` на Go.
 
 ---
