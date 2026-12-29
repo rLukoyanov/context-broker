@@ -50,27 +50,54 @@ func TestCodeGraphBuildEdgesAndAutoProfile(t *testing.T) {
 	if build.Status != 200 {
 		t.Fatalf("build=%d %v", build.Status, build.Body)
 	}
+	tsOn := getBool(build.Body["tree_sitter"])
+	refEdges := 0
+	if tsOn {
+		refEdges = 1
+	}
+	wantEdges := 3 + refEdges
+	wantFooEdges := 2 + refEdges
+	wantSymbols := 0
+	if tsOn {
+		wantSymbols = 3
+	}
 	if getStr(build.Body["repo_ref"]) != r || getNum(build.Body["files"]) != 5 ||
 		getNum(build.Body["imports"]) != 1 || getNum(build.Body["test_links"]) != 2 ||
-		getNum(build.Body["edges"]) != 3 || getBool(build.Body["git_used"]) ||
-		getNum(build.Body["co_change_edges"]) != 0 {
-		t.Fatalf("build summary=%v", build.Body)
+		getNum(build.Body["edges"]) != float64(wantEdges) || getBool(build.Body["git_used"]) ||
+		getNum(build.Body["co_change_edges"]) != 0 || getNum(build.Body["reference_edges"]) != float64(refEdges) ||
+		getNum(build.Body["symbols"]) != float64(wantSymbols) {
+		t.Fatalf("build summary=%v (tree_sitter=%v)", build.Body, tsOn)
 	}
 
 	edges := api.request("GET", "/v1/code-graph/edges?limit=100", reqOpts{})
-	if edges.Status != 200 || getNum(edges.Body["total"]) != 3 || len(getSlice(edges.Body["items"])) != 3 {
+	if edges.Status != 200 || getNum(edges.Body["total"]) != float64(wantEdges) || len(getSlice(edges.Body["items"])) != wantEdges {
 		t.Fatalf("edges=%d %v", edges.Status, edges.Body)
 	}
 	counts := getMap(edges.Body["counts"])
-	if getNum(counts["imports"]) != 1 || getNum(counts["test_of"]) != 2 {
+	if getNum(counts["imports"]) != 1 || getNum(counts["test_of"]) != 2 || getNum(counts["reference"]) != float64(refEdges) {
 		t.Fatalf("edge counts=%v", counts)
 	}
 	imports := api.request("GET", "/v1/code-graph/edges?kind=imports", reqOpts{})
 	if imports.Status != 200 || len(getSlice(imports.Body["items"])) != 1 {
 		t.Fatalf("import edges=%d %v", imports.Status, imports.Body)
 	}
+	if tsOn {
+		refs := api.request("GET", "/v1/code-graph/edges?kind=reference", reqOpts{})
+		refItems := getSlice(refs.Body["items"])
+		if refs.Status != 200 || len(refItems) != 1 {
+			t.Fatalf("reference edges=%d %v", refs.Status, refs.Body)
+		}
+		refEdge := getMap(refItems[0])
+		refEv := getMap(refEdge["evidence"])
+		if getStr(refEdge["from_ref"]) != r+"pkg/foo.go" || getStr(refEdge["to_ref"]) != r+"pkg/bar/bar.go" ||
+			getNum(refEdge["confidence"]) != 0.7 || getNum(refEdge["weight"]) != 1 ||
+			getStr(refEv["tool"]) != "tree-sitter" || getStr(refEv["language"]) != "go" ||
+			!containsStrSlice(asStringSlice(refEv["symbols"]), "Bar") {
+			t.Fatalf("tree-sitter reference edge=%v", refEdge)
+		}
+	}
 	fooEdges := api.request("GET", "/v1/code-graph/edges?ref="+url.QueryEscape(fooIDToRef()), reqOpts{})
-	if fooEdges.Status != 200 || len(getSlice(fooEdges.Body["items"])) != 2 {
+	if fooEdges.Status != 200 || len(getSlice(fooEdges.Body["items"])) != wantFooEdges {
 		t.Fatalf("edges touching foo.go=%d %v", fooEdges.Status, fooEdges.Body)
 	}
 
@@ -96,6 +123,29 @@ func TestCodeGraphBuildEdgesAndAutoProfile(t *testing.T) {
 	if getStr(sym["from_ref"]) != r+"pkg/foo.go" || getStr(sym["to_ref"]) != r+"pkg/unrelated.go" ||
 		getNum(sym["weight"]) != 2 || getNum(sym["confidence"]) != 0.9 || getStr(getMap(sym["evidence"])["tool"]) != "scip" {
 		t.Fatalf("symbol edge=%v", sym)
+	}
+
+	// Rebuild replaces built-in edges (including tree-sitter references) but
+	// must preserve external edges and not overwrite a manual reference edge.
+	rebuild := api.request("POST", "/v1/code-graph/build", reqOpts{Body: map[string]any{
+		"root": root, "repo_ref": "repo://proj", "include_git": true,
+	}})
+	if rebuild.Status != 200 {
+		t.Fatalf("rebuild=%d %v", rebuild.Status, rebuild.Body)
+	}
+	symbolsAfter := api.request("GET", "/v1/code-graph/edges?kind=symbol", reqOpts{})
+	symbolItemsAfter := getSlice(symbolsAfter.Body["items"])
+	if symbolsAfter.Status != 200 || len(symbolItemsAfter) != 1 ||
+		getStr(getMap(getMap(symbolItemsAfter[0])["evidence"])["tool"]) != "scip" {
+		t.Fatalf("external symbol edge lost on rebuild: %d %v", symbolsAfter.Status, symbolsAfter.Body)
+	}
+	refsAfter := api.request("GET", "/v1/code-graph/edges?kind=reference", reqOpts{})
+	refItemsAfter := getSlice(refsAfter.Body["items"])
+	if refsAfter.Status != 200 || len(refItemsAfter) != 1 {
+		t.Fatalf("reference edges after rebuild=%d %v", refsAfter.Status, refsAfter.Body)
+	}
+	if refEdgeAfter := getMap(refItemsAfter[0]); getNum(refEdgeAfter["confidence"]) != 0.5 {
+		t.Fatalf("manual reference edge overwritten on rebuild: %v", refEdgeAfter)
 	}
 
 	// auto_profile=true on task creation derives context_needs and write_scope.

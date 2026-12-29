@@ -33,8 +33,8 @@ func queryLimitInRange(r *http.Request, fallback, max int) (int, error) {
 // registerCodeGraphRoutes exposes the V1 code-graph/auto-profile endpoints
 // (admin only):
 //
-//	POST /v1/code-graph/build       scan a local checkout -> imports/test_of/co_change edges
-//	POST /v1/code-graph/edges       upsert external edges (LSP/SCIP/tree-sitter/manual)
+//	POST /v1/code-graph/build       scan a local checkout -> imports/test_of/co_change/tree-sitter reference edges
+//	POST /v1/code-graph/edges       upsert external edges (LSP/SCIP/manual)
 //	GET  /v1/code-graph/edges       inspect edges and per-kind counts
 //	POST /v1/tasks/{taskId}/profile derive context_needs from the graph (preview or apply)
 func (a *App) registerCodeGraphRoutes(mux *http.ServeMux) {
