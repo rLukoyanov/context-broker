@@ -1,9 +1,9 @@
 {
   "name": "opencode-context-broker-telemetry",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "OpenCode plugin that forwards file read/edit telemetry to Context Broker's hooks adapter",
+  "description": "OpenCode V1/V2 plugin that forwards file read/edit and token usage telemetry to Context Broker's hooks adapter",
   "exports": {
     ".": "./src/index.js"
   },

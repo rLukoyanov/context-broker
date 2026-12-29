@@ -243,6 +243,67 @@ test("usageEventsFromBusEvent flushes pending messages on session.idle without d
   );
 });
 
+test("usageEventsFromBusEvent supports V2 session.step.ended events", () => {
+  const state = new Map();
+  const events = usageEventsFromBusEvent(
+    {
+      type: "session.step.ended",
+      data: {
+        sessionID: "v2_sess",
+        assistantMessageID: "v2_msg_1",
+        tokens: { input: 900, output: 50, reasoning: 25, cache: { read: 8000, write: 100 } },
+        cost: 0.02,
+      },
+    },
+    state,
+  );
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0], {
+    hook: "usage",
+    usage: {
+      uncached_input_tokens: 900,
+      cache_read_input_tokens: 8000,
+      cache_write_input_tokens: 100,
+      output_tokens: 75,
+    },
+  });
+  // Duplicate event for the same assistant message emits nothing.
+  assert.deepEqual(
+    usageEventsFromBusEvent(
+      {
+        type: "session.step.ended",
+        data: {
+          sessionID: "v2_sess",
+          assistantMessageID: "v2_msg_1",
+          tokens: { input: 900, output: 50, reasoning: 25, cache: { read: 8000, write: 100 } },
+        },
+      },
+      state,
+    ),
+    [],
+  );
+  // V2 idle flushes nothing new for an already emitted step.
+  assert.deepEqual(
+    usageEventsFromBusEvent({ type: "session.idle", data: { sessionID: "v2_sess" } }, state),
+    [],
+  );
+  // Missing tokens or huge zero tokens are ignored.
+  assert.deepEqual(
+    usageEventsFromBusEvent(
+      {
+        type: "session.step.ended",
+        data: {
+          sessionID: "v2_sess",
+          assistantMessageID: "v2_msg_2",
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        },
+      },
+      state,
+    ),
+    [],
+  );
+});
+
 test("usageEventsFromBusEvent ignores user/zero/empty events and maps compaction", () => {
   const state = new Map();
   assert.deepEqual(
@@ -276,6 +337,14 @@ test("usageEventsFromBusEvent ignores user/zero/empty events and maps compaction
   assert.deepEqual(compactionEventsFromBusEvent({ type: "session.compacted" }), [
     { hook: "compaction" },
   ]);
+  assert.deepEqual(
+    compactionEventsFromBusEvent({ type: "session.compaction.ended", data: {} }),
+    [{ hook: "compaction" }],
+  );
+  assert.deepEqual(
+    compactionEventsFromBusEvent({ type: "session.compaction.started", data: {} }),
+    [],
+  );
   assert.deepEqual(compactionEventsFromBusEvent({ type: "session.idle" }), []);
 });
 

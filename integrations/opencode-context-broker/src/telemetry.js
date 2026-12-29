@@ -201,28 +201,61 @@ function usageDeltaEvent(entry) {
 // `message.updated` events stream repeatedly while a message is generated, so
 // tokens are emitted only once per completed message (or partially once the
 // session goes idle), and only as deltas against what was already emitted.
+function getOrCreateUsageEntry(state, messageID, sessionID, provider, model, snapshot) {
+  let entry = state.get(messageID);
+  if (!entry) {
+    entry = { sessionID: "", provider: "", model: "", latest: null, emitted: null };
+    state.set(messageID, entry);
+  }
+  if (sessionID) entry.sessionID = sessionID;
+  if (provider) entry.provider = provider;
+  if (model) entry.model = model;
+  entry.latest = snapshot;
+  return entry;
+}
+
 export function usageEventsFromBusEvent(event, state = new Map()) {
   if (!event || typeof event !== "object") return [];
+  // OpenCode V1: message.updated streams assistant messages; emit once the
+  // message has time.completed (or at session.idle).
   if (event.type === "message.updated") {
-    const info = event.properties?.info ?? event.info;
+    const info = event.properties?.info ?? event.data?.info ?? event.info;
     if (!info || info.role !== "assistant" || !info.id) return [];
     const snapshot = tokenSnapshot(info.tokens);
     if (!snapshot) return [];
-    let entry = state.get(info.id);
-    if (!entry) {
-      entry = { sessionID: "", provider: "", model: "", latest: null, emitted: null };
-      state.set(info.id, entry);
-    }
-    if (info.sessionID) entry.sessionID = info.sessionID;
-    if (info.providerID) entry.provider = info.providerID;
-    if (info.modelID) entry.model = info.modelID;
-    entry.latest = snapshot;
+    const entry = getOrCreateUsageEntry(
+      state,
+      info.id,
+      info.sessionID,
+      info.providerID,
+      info.modelID,
+      snapshot,
+    );
     if (!info.time || !info.time.completed) return [];
     const ev = usageDeltaEvent(entry);
     return ev ? [ev] : [];
   }
+  // OpenCode V2: one session.step.ended event per completed model step, with
+  // that step's token counts and assistantMessageID.
+  if (event.type === "session.step.ended") {
+    const data = event.data ?? event.properties ?? event;
+    const messageID = data.assistantMessageID ?? data.messageID ?? event.id;
+    if (!messageID) return [];
+    const snapshot = tokenSnapshot(data.tokens);
+    if (!snapshot) return [];
+    const entry = getOrCreateUsageEntry(
+      state,
+      messageID,
+      data.sessionID,
+      data.providerID,
+      data.modelID,
+      snapshot,
+    );
+    const ev = usageDeltaEvent(entry);
+    return ev ? [ev] : [];
+  }
   if (event.type === "session.idle") {
-    const sid = event.properties?.sessionID ?? event.sessionID;
+    const sid = event.properties?.sessionID ?? event.data?.sessionID ?? event.sessionID;
     if (!sid) return [];
     const events = [];
     for (const entry of state.values()) {
@@ -235,10 +268,14 @@ export function usageEventsFromBusEvent(event, state = new Map()) {
   return [];
 }
 
-// compactionEventsFromBusEvent maps OpenCode's post-compaction event to the
+// compactionEventsFromBusEvent maps OpenCode's post-compaction events to the
 // hooks adapter `compaction` event (no retained ids => manifest becomes cold).
+// V1 emits session.compacted; V2 emits session.compaction.ended.
 export function compactionEventsFromBusEvent(event) {
-  if (event && event.type === "session.compacted") return [{ hook: "compaction" }];
+  if (!event || typeof event !== "object") return [];
+  if (event.type === "session.compacted" || event.type === "session.compaction.ended") {
+    return [{ hook: "compaction" }];
+  }
   return [];
 }
 
