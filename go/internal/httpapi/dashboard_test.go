@@ -22,11 +22,18 @@ func TestDashboardServesReadOnlyPage(t *testing.T) {
 		t.Fatalf("missing/weak CSP: %q", csp)
 	}
 	for _, want := range []string{
-		"Context Broker — Dashboard", "/v1/metrics/summary", "/v1/metrics/experiments",
-		"Authorization", "sessionStorage", "read-only",
+		"Context Broker — Dashboard", "Сэкономлено токенов", "/v1/metrics/savings", "/v1/metrics/summary",
+		"Authorization", "sessionStorage", "Только чтение",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("dashboard HTML missing %q", want)
+		}
+	}
+	// The dashboard focuses on tokens saved and no longer renders the
+	// context/baseline comparison tables.
+	for _, notWant := range []string{"/v1/metrics/experiments", "context / baseline", "shadow agreement"} {
+		if strings.Contains(html, notWant) {
+			t.Fatalf("dashboard HTML should not contain %q", notWant)
 		}
 	}
 	// The server must not inject the admin token into the page.

@@ -275,6 +275,7 @@ curl "http://127.0.0.1:8787/v1/sessions/$SID/prefetch?limit=3" \
 | `POST /v1/maintenance/retention` | admin | Retention: `dry_run`/удаление старых `decisions`, `usage_records`, `audit_log` и истёкших `idempotency_keys` (раздел 2.6.1) |
 | `GET /v1/metrics/summary` | admin | Сводка метрик |
 | `GET /v1/metrics/experiments` | admin | Сравнение групп `context` / `baseline` / `shadow`: CVT, pass/rework rate, токены, wait, решения и agreement рекомендаций (раздел 2.13) |
+| `GET /v1/metrics/savings` | admin | Экономия токенов и CVT: `baseline − context` на verified-задачу (+ оценка total) за окно; `available=false` при отсутствии одной из групп (раздел 2.18) |
 | `GET /v1/metrics/p-success-model` | admin | Bucket-статистика эмпирической модели p_success (pool × model × context bucket): successes/trials/eligible и настройки blend (раздел 2.3.1) |
 | `GET /v1/experiments/status` | admin | Состояние A/B-эксперимента: guardrail-проверки, `allowed`, `breached`, метрики control/treatment и счётчики `assignment_source` (раздел 2.14) |
 | `POST /v1/batch-planner/plan` | admin | Глобальный план «следующей волны»: назначение ready-задач сессиям (greedy + локальный поиск), preview без создания lease (раздел 2.15) |
@@ -862,11 +863,10 @@ http://127.0.0.1:8787/dashboard
 ```
 
 Что показывает:
-- **KPI-карточки:** `verified_tasks`, `CVT` (`cost_per_verified_task_usd`), `total_cost_usd`, `pass_rate`, `rework_rate`, `p95_wait_seconds`, `tokens_per_verified_task`; окно времени (1 ч / 6 ч / 24 ч / 7 д / 30 д) и фильтр по пулу.
-- **Токены модели:** горизонтальные бары по `uncached_input`, `cache_read`, `cache_write`, `output` + `stale_context_incidents` / `conflict_incidents`.
-- **Assurance / fairness:** таблицы `by_assurance` и `fairness_groups` из `/v1/metrics/summary`.
-- **Эксперимент:** группы `context` / `baseline` / `shadow` из `/v1/metrics/experiments`: сессии, verified, CVT, pass, rework, p95 wait, shadow agreement и recommended/selected done.
-- **Задачи и пулы:** распределение последних 100 задач по статусам, таблица последних задач, список пулов и их лимиты.
+- **Hero-показатель «Сэкономлено токенов»:** только итоговое число из `/v1/metrics/savings` (`saved.estimated_total_tokens`) за выбранное окно, без таблиц сравнения; при недостатке данных — `—` и нейтральное пояснение, при отрицательной экономии фон меняется на красный.
+- **Токены модели:** горизонтальные бары по `uncached_input`, `cache_read`, `cache_write`, `output`, всего токенов и токенов на задачу.
+- **Последние задачи и пулы:** распределение последних 100 задач по статусам, таблица последних задач, список пулов и их лимиты.
+- **Управление:** admin-токен, окно (1 ч / 6 ч / 24 ч / 7 д / 30 д), фильтр по пулу; тёмная боковая панель и крупный hero-блок с числом сэкономленных токенов.
 
 Безопасность: страница отдаётся с `Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`. Dashboard ничего не мутирует (только GET-запросы к API). Для доступа к API всё равно нужен admin-токен; для внешнего контура ставьте TLS/прокси.
 
@@ -932,6 +932,39 @@ curl -X POST http://127.0.0.1:8787/v1/sessions/$SID/handoff \\
 
 Ограничения: handoff не сжимает историю диалога и не генерирует LLM-summary (это делает агент/оператор в `notes`); версия `current_version` фиксируется в пакете на момент handoff, но не закрепляется за новой сессией как lease; автоматического решения «пора делать handoff» (по заполнению контекста) пока нет — это явный вызов API.
 
+### 2.18. Экономия токенов: `GET /v1/metrics/savings`
+
+Эндпоинт отвечает на вопрос «сколько токенов и денег сэкономила context-политика относительно baseline» за окно, используя те же группы verified-задач, что и `GET /v1/metrics/experiments`.
+
+```bash
+curl -H "Authorization: Bearer $CB_ADMIN_TOKEN" \
+  "http://127.0.0.1:8787/v1/metrics/savings?from=2026-12-01T00:00:00Z&to=2026-12-29T00:00:00Z&pool_id=pool_backend"
+```
+
+Ответ:
+```json
+{
+  "from": "...", "to": "...",
+  "available": true,
+  "reason_codes": [],
+  "treatment": {"policy": "context", "verified_tasks": 10, "total_tokens": 54900, "tokens_per_verified_task": 5490, "cost_per_verified_task_usd": 0.007694},
+  "control": {"policy": "baseline", "verified_tasks": 10, "total_tokens": 92000, "tokens_per_verified_task": 9200, "cost_per_verified_task_usd": 0.0121},
+  "saved": {
+    "tokens_per_task": 3710, "tokens_per_task_pct": 40.33,
+    "estimated_total_tokens": 37100,
+    "cost_per_task_usd": 0.004406, "cost_per_task_pct": 36.41,
+    "estimated_total_cost_usd": 0.04406
+  },
+  "method": "saved = baseline - context; per-task deltas from verified tasks in window; total estimate applies the delta to context verified_tasks"
+}
+```
+
+Правила:
+- **Формула:** `tokens_per_task = baseline.tokens_per_verified_task − context.tokens_per_verified_task`; `total_tokens` — сумма `uncached_input + cache_read + cache_write + output` по usage-records verified-задач. Отрицательное значение означает, что context-политика потратила больше baseline (не скрывается и подсвечивается красным в UI).
+- **Оценка total:** `saved_per_task × context.verified_tasks` — «сколько бы стоила та же выполненная context-работа на baseline»; это оценка по средним, а не парное сравнение одних и тех же задач.
+- **Недостаточно данных:** `available=false`, `reason_codes` содержит `NO_CONTEXT_DATA` и/или `NO_BASELINE_DATA`, а все поля `saved` равны `null` (никаких фиктивных нулей). Context/baseline группы при этом всё равно возвращаются.
+- **Где смотреть:** hero-показатель «Сэкономлено токенов» в дашборде (`/dashboard`, раздел 2.16; отображается только итоговое число без сравнения), сырой JSON — `/v1/metrics/savings`; также сводные отчёты/графики в `results/charts/comparison.md`, `eval/results/` и `pilot/results/`.
+
 ---
 
 ## 3. Тесты и результаты
@@ -942,7 +975,7 @@ make test          # go test -race -count=1 ./...
 make results       # + coverage.html, test-results.txt, results/report.json, графики
 ```
 
-Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 70 тестов:
+Тесты используют отдельную БД `context_broker_go_test` на том же PostgreSQL (`localhost:54329`), создают её при отсутствии и очищают таблицы перед каждым тестом. Всего 72 теста:
 
 - `internal/domain/scoring_test.go` (7): пересечение path-локов и write scope; классификация context delta (available/refresh/new/optional); missing must-артефакт; предпочтение hot low-delta задачи холодной; priority fallback; blend эмпирического `p_success` (формула, снижение при плохой истории, игнорирование в fallback).
 - `internal/config/learning_test.go` (1): `ParseLearnedPSuccess` — дефолты, blend, невалидные mode/prior/min_samples.
@@ -957,6 +990,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - `internal/httpapi/batch_planner_test.go` (2): план сопоставляет hot-задачу сессии с горячим манифестом и холодную — сессии без контекста, ничего не лизует и не пишет решений; учитывает write-scope конфликты, ёмкость пула, фильтр `session_ids`, валидацию и `403` для session-токена.
 - `internal/httpapi/dashboard_test.go` (1): `GET /dashboard` и `/dashboard/` отдают HTML с CSP, без admin-токена в разметке, содержат вызовы read-only метрик/экспериментов; POST не проходит.
 - `internal/httpapi/handoff_test.go` (3): handoff создаёт replacement-сессию с `assignment_source=handoff`, сохраняет frame/agent/manifest/completed_tasks/budget/notes/evidence, закрывает source и кладёт `ready`-задачу нетронутой; fork с `carry_manifest=true` переносит манифест с `confidence×0.5` и не меняет исходный, пакет-only режим, валидация; активный lease блокирует handoff (`409`), с `revoke_leases=true` lease отзывается, задача возвращается в `ready`, а `create_session=false` не создаёт преемника.
+- `internal/httpapi/savings_test.go` (2): context (1100 токенов, CVT $0.0045) vs baseline (4400 токенов, CVT $0.018) → `available=true`, saved 3300 токенов/задачу (75%), total 3300, CVT saved $0.0135; пустое окно → `NO_CONTEXT_DATA`+`NO_BASELINE_DATA` и null-поля; только context → `NO_BASELINE_DATA`; невалидное окно `422`, session-токен `403`.
 - `internal/httpapi/prefetch_test.go` (1): prefetch при активном lease и `per_session_max_leases=1` обходит лимит lease и собственный write-lock, отдаёт следующие задачи и объединённый `prefetch` (`read/must`), не меняет задачи/lease/decisions; `limit`, доступ (admin/чужая сессия), `no_task` на пустом пуле, `409` на закрытой сессии.
 - `internal/httpapi/audit_test.go` (2): audit log пишет успешные admin-мутации (pool/session/task), не пишет GET/ошибки/session next-task, отдаёт курсорную пагинацию, фильтры и `403` для session-токена; retention dry-run не удаляет, реальный прогон удаляет старые decisions/usage/audit и истёкшие idempotency-ключи, сохраняет свежие audit-записи, валидирует дни и права.
 - `internal/httpapi/additional_test.go` (5): `IDEMPOTENCY_CONFLICT` и несовпадение header/body ключей; cancel с отзывом lease; конфликт версий артефакта и version meta; агрегация метрик (CVT, pass/rework rate, токены, assurance/fairness, фильтры); auth/ошибки/валидация/`If-Match`/revision.
@@ -998,6 +1032,7 @@ make results       # + coverage.html, test-results.txt, results/report.json, г�
 - **`POST /v1/pools/{id}` PATCH с `budget`:** объект `budget` заменяется целиком (как в TS), `monthly_limit_usd` без поля сбрасывается в `null`.
 - **Миграции:** Go-раннер записывает имена файлов (`0001_init.sql`), но распознаёт zero-padding алиасы (`001_init.sql`) в `schema_migrations`, поэтому одна БД может использоваться и TS-, и Go-сервером без повторного применения схемы.
 - **Метрики:** `stale_context_incidents` и `conflict_incidents` всегда `0` — заглушки контракта, как и в TS.
+- **Экономия токенов (`GET /v1/metrics/savings` и блок дашборда) добавлена в Go-версию**: это сравнение средних verified-задач context vs baseline за окно (total — оценка `per_task × context.verified_tasks`), а не парное сравнение одних и тех же задач; при отсутствии baseline возвращается `available=false` без чисел.
 - **Эмпирическая модель p_success (FR-59) добавлена только в Go-версию**: bucket-статистика с beta-binomial сжатием к правилу, по умолчанию `off`; ranked model/contextual bandit и exploration не реализованы.
 - **Shadow / baseline политики, отчёт эксперимента и auto A/B с guardrails добавлены только в Go-версию** (в TS-эталоне их нет). Auto-разбиение включается только явным `scheduler_policy="auto"` и `CB_EXPERIMENT_CONFIG`; ramp-расписания и последовательных статтестов нет, guardrail-пороги применяются к последнему окну и влияют только на новые auto-сессии (явные `context`-сессии не блокируются). В shadow-режиме рекомендация не возвращается агенту в `next_task`, только в decision log и `GET /v1/metrics/experiments`; рекомендованные/выданные задачи в отчёте оцениваются по их текущему статусу (`done`/нет), а не по моменту завершения внутри окна.
 - **Batch-планировщик добавлен только в Go-версию** (в TS-эталоне его нет). Это preview-эвристика (greedy + локальный поиск) на одну «волну» (одна задача на сессию), без резервирования/apply и без интеграции в `next_task`; точный min-cost flow/CP-SAT не реализован.

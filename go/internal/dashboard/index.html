@@ -4,117 +4,173 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Context Broker — Dashboard</title>
+<link rel="icon" href="data:,">
 <style>
   :root{
-    --bg:#f4f6fb; --card:#fff; --ink:#172033; --muted:#64708a; --line:#e3e8f1;
-    --blue:#2f6df6; --green:#1f9d6b; --amber:#d98a12; --red:#d9485f; --purple:#7b5be6; --teal:#17879a;
+    --fog:#e9eef4;
+    --paper:#f8fafc;
+    --ink:#14253d;
+    --muted:#5e6f85;
+    --line:#cbd6e4;
+    --blue:#1e4fc4;
+    --blue-deep:#173b8f;
+    --blue-soft:#dbe6f7;
+    --white:#f6f9fd;
+    --violet:#5b4bc4;
+    --teal:#0d7a6a;
+    --amber:#c57a00;
+    --red:#b23a2e;
+    --display:"Avenir Next Condensed","DIN Alternate","Arial Narrow",Helvetica,sans-serif;
+    --body:"Avenir Next","Helvetica Neue",Helvetica,Arial,sans-serif;
   }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;font-size:14px}
-  header{background:#0f172a;color:#fff;padding:18px 28px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
-  header h1{margin:0;font-size:20px;font-weight:700}
-  header .sub{color:#9aa8c7;font-size:12px;margin-top:3px}
-  .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-  .controls input,.controls select{background:#1e293b;color:#fff;border:1px solid #334155;border-radius:8px;padding:8px 10px;font-size:13px}
-  .controls input{width:240px}
-  .controls button{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer}
-  .controls button:hover{filter:brightness(1.08)}
-  .badge{background:#1e293b;border:1px solid #334155;border-radius:999px;padding:4px 10px;font-size:11px;color:#cbd5e1}
-  main{max-width:1400px;margin:0 auto;padding:22px 24px 60px}
-  #status{margin:0 0 14px;min-height:20px;color:var(--muted);font-size:12.5px}
-  #status.error{color:var(--red);font-weight:600}
-  .grid{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:16px}
-  .card{background:var(--card);border-radius:14px;padding:16px 18px;box-shadow:0 1px 4px rgba(15,23,42,.05);border:1px solid #eef1f7}
-  .kpi{border-left:4px solid var(--blue)}
-  .kpi .label{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:700}
-  .kpi .value{font-size:24px;font-weight:800;margin-top:6px;line-height:1.1}
-  .kpi .foot{font-size:11px;color:var(--muted);margin-top:5px}
-  .cols{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin-bottom:16px}
-  .card h2{margin:0 0 12px;font-size:14px;font-weight:700}
-  .card h2 small{color:var(--muted);font-weight:500;font-size:11.5px;margin-left:8px}
-  .bars .row{display:grid;grid-template-columns:150px 1fr 80px;align-items:center;gap:10px;margin:9px 0;font-size:12.5px}
-  .track{height:12px;border-radius:7px;background:#eef1f7;overflow:hidden}
-  .fill{height:100%;border-radius:7px;background:var(--blue)}
+  html{background:var(--fog)}
+  body{margin:0;background:var(--fog);color:var(--ink);font-family:var(--body);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+  button,input,select{font:inherit}
+  .shell{display:grid;grid-template-columns:286px minmax(0,1fr);min-height:100vh}
+  .rail{background:var(--paper);border-right:1px solid var(--line);padding:28px 24px 24px;display:flex;flex-direction:column;gap:24px;position:sticky;top:0;height:100vh}
+  .brand{display:flex;flex-direction:column;gap:4px}
+  .brand-mark{font-family:var(--display);font-weight:700;font-size:30px;letter-spacing:-0.01em;line-height:1}
+  .brand-mark span{color:var(--blue)}
+  .brand-title{font-size:12.5px;color:var(--muted)}
+  .rail-label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+  .field{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:2px;background:#fff;color:var(--ink);outline:none}
+  .field:focus{outline:2px solid var(--blue);outline-offset:1px;border-color:var(--blue)}
+  .controls{display:flex;flex-direction:column;gap:14px}
+  .refresh{width:100%;padding:11px 14px;border:0;border-radius:2px;background:var(--blue);color:#fff;font-weight:600;cursor:pointer;display:flex;justify-content:space-between;align-items:center;text-align:left}
+  .refresh:hover{background:var(--blue-deep)}
+  .refresh:focus-visible{outline:3px solid #93b4f5;outline-offset:2px}
+  .status{font-size:12.5px;color:var(--muted);min-height:38px;line-height:1.45}
+  .status.error{color:var(--red)}
+  .rail-foot{margin-top:auto;padding-top:16px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted);line-height:1.5}
+  .main{padding:36px 40px 56px;max-width:1280px;width:100%}
+  .hero{background:var(--blue-deep);color:var(--white);padding:36px 40px 30px;position:relative;overflow:hidden;border-radius:2px}
+  .hero::before{content:"";position:absolute;right:-80px;top:-80px;width:280px;height:280px;border:1px solid rgba(255,255,255,.14);border-radius:50%;pointer-events:none}
+  .hero::after{content:"";position:absolute;right:20px;bottom:-110px;width:340px;height:340px;border:1px solid rgba(255,255,255,.08);border-radius:50%;pointer-events:none}
+  .hero.is-empty{background:#3d4d63}
+  .hero.is-negative{background:#7d2c24}
+  .hero-label{font-size:15px;color:#c8d8f2;margin:0 0 10px;position:relative;z-index:1}
+  .hero-value{font-family:var(--display);font-weight:700;font-size:clamp(66px,10vw,132px);line-height:.9;letter-spacing:-0.025em;font-variant-numeric:tabular-nums;margin:0;display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;position:relative;z-index:1}
+  .hero-unit{font-family:var(--body);font-size:16px;font-weight:500;letter-spacing:0;color:#c8d8f2}
+  .hero-foot{margin:22px 0 0;font-size:12.5px;color:#aec3e4;position:relative;z-index:1}
+  .section{margin-top:38px}
+  .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;border-bottom:1px solid var(--ink);padding-bottom:8px;margin-bottom:16px}
+  .section-head h2{margin:0;font-family:var(--display);font-size:23px;font-weight:700;letter-spacing:0.005em}
+  .source{font-size:11.5px;color:var(--muted)}
+  .split{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);gap:40px;align-items:start}
+  .task-split{grid-template-columns:240px minmax(0,1fr);gap:28px}
+  .token-bars{display:flex;flex-direction:column;gap:11px}
+  .token-row{display:grid;grid-template-columns:118px minmax(0,1fr) 86px;gap:12px;align-items:center;font-size:12.5px}
+  .track{height:9px;background:var(--blue-soft);overflow:hidden;border-radius:1px}
+  .fill{height:100%;border-radius:1px}
   .num{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
-  table{width:100%;border-collapse:collapse;font-size:12.5px}
-  th{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
-  td{padding:7px 8px;border-bottom:1px solid #f1f4f9;vertical-align:top}
+  .legend{display:flex;flex-wrap:wrap;gap:10px 16px;margin-top:12px;font-size:11.5px;color:var(--muted)}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+  .token-total{margin-top:14px;font-size:12px;color:var(--muted)}
+  .token-total b{color:var(--ink);font-weight:600}
+  .status-bars{display:flex;flex-direction:column;gap:2px}
+  .task-row{display:grid;grid-template-columns:128px minmax(0,1fr) 38px;gap:10px;align-items:center;font-size:12px;padding:2px 0}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th{text-align:left;font-weight:600;color:var(--muted);padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.5px}
+  td{padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
   tr:last-child td{border-bottom:0}
-  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;background:var(--muted)}
-  .pill.ready{background:var(--blue)} .pill.done{background:var(--green)} .pill.failed{background:var(--red)}
-  .pill.cancelled{background:#7b8794} .pill.leased{background:var(--purple)}
-  .pill.blocked{background:var(--teal)} .pill.verification_pending{background:var(--amber)}
-  .muted{color:var(--muted);font-size:12px}
-  .empty{color:var(--muted);padding:10px 0}
-  .legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;font-size:11.5px;color:var(--muted)}
-  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
-  .readonly{font-size:11px;color:var(--muted);margin-top:18px;text-align:center}
-  @media(max-width:1100px){.grid{grid-template-columns:repeat(3,1fr)}.cols{grid-template-columns:1fr}}
-  @media(max-width:640px){.grid{grid-template-columns:repeat(2,1fr)}header{padding:14px 16px}main{padding:16px 12px}}
+  .muted{color:var(--muted)}
+  .task-title{font-weight:600;color:var(--ink)}
+  .task-id{font-size:10.5px;color:var(--muted);font-family:ui-monospace,Menlo,monospace;margin-top:1px}
+  .scroll{max-height:300px;overflow:auto}
+  .empty{color:var(--muted);font-size:12.5px;padding:8px 0}
+  .pill{display:inline-block;padding:2px 7px;border-radius:2px;font-size:10.5px;font-weight:600;color:#fff;line-height:1.5}
+  .pool-table td{vertical-align:middle}
+  @media(max-width:960px){
+    .shell{grid-template-columns:1fr}
+    .rail{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:20px}
+    .main{padding:24px 20px 44px}
+    .split,.task-split{grid-template-columns:1fr;gap:28px}
+    .hero{padding:28px 24px}
+  }
+  @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto !important;transition:none !important;animation:none !important}}
 </style>
 </head>
 <body>
-<header>
-  <div>
-    <h1>Context Broker — Dashboard</h1>
-    <div class="sub">read-only · CVT · pass rate · wait · cache read/write · experiments</div>
-  </div>
-  <div class="controls">
-    <input id="token" type="password" placeholder="Admin token (cb_adm_...)" autocomplete="off">
-    <select id="range" title="Окно метрик">
-      <option value="1">1 час</option>
-      <option value="6">6 часов</option>
-      <option value="24" selected>24 часа</option>
-      <option value="168">7 дней</option>
-      <option value="720">30 дней</option>
-    </select>
-    <select id="pool" title="Фильтр по пулу"><option value="">Все пулы</option></select>
-    <button id="load">Обновить</button>
-    <span class="badge">GET only</span>
-  </div>
-</header>
-<main>
-  <div id="status">Введите admin-токен и нажмите «Обновить».</div>
-
-  <section class="grid" id="kpis"></section>
-
-  <section class="cols">
-    <div class="card">
-      <h2>Токены модели <small>usage_records по verified-задачам за окно</small></h2>
-      <div class="bars" id="tokenBars"></div>
-      <div class="legend">
-        <span><span class="dot" style="background:var(--purple)"></span>uncached input</span>
-        <span><span class="dot" style="background:var(--green)"></span>cache read</span>
-        <span><span class="dot" style="background:var(--amber)"></span>cache write</span>
-        <span><span class="dot" style="background:var(--blue)"></span>output</span>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">
+      <div class="brand-mark">Context<span>Broker</span></div>
+      <div class="brand-title">Локальный пульт планировщика</div>
+    </div>
+    <div class="controls">
+      <div>
+        <label class="rail-label" for="token">Admin-токен</label>
+        <input id="token" class="field" type="password" placeholder="cb_adm_..." autocomplete="off">
       </div>
+      <div>
+        <label class="rail-label" for="range">Окно</label>
+        <select id="range" class="field">
+          <option value="1">1 час</option>
+          <option value="6">6 часов</option>
+          <option value="24">24 часа</option>
+          <option value="168">7 дней</option>
+          <option value="720" selected>30 дней</option>
+        </select>
+      </div>
+      <div>
+        <label class="rail-label" for="pool">Пул</label>
+        <select id="pool" class="field"><option value="">Все пулы</option></select>
+      </div>
+      <button id="load" class="refresh"><span>Обновить</span><span aria-hidden="true">↻</span></button>
     </div>
-    <div class="card">
-      <h2>Assurance и fairness <small>из /v1/metrics/summary</small></h2>
-      <div id="assurance"></div>
-      <div id="fairness" style="margin-top:14px"></div>
-    </div>
-  </section>
+    <div id="status" class="status">Введите admin-токен и нажмите «Обновить».</div>
+    <div class="rail-foot">Только чтение. Токен хранится в sessionStorage этого браузера.</div>
+  </aside>
 
-  <section class="cols">
-    <div class="card">
-      <h2>Эксперимент: context / baseline / shadow <small>из /v1/metrics/experiments</small></h2>
-      <div id="experiments"></div>
-    </div>
-    <div class="card">
-      <h2>Последние задачи <small>до 100 задач</small></h2>
-      <div class="bars" id="taskStatus"></div>
-      <div id="recentTasks" style="margin-top:12px;max-height:260px;overflow:auto"></div>
-    </div>
-  </section>
+  <main class="main">
+    <section class="hero" id="hero">
+      <p class="hero-label">Сэкономлено токенов</p>
+      <p class="hero-value"><span id="savedTokens">—</span><span class="hero-unit">токенов</span></p>
+      <p class="hero-foot" id="heroFoot">за 30 дней</p>
+    </section>
 
-  <section class="card">
-    <h2>Пулы <small>из /v1/pools</small></h2>
-    <div id="pools"></div>
-  </section>
+    <section class="section">
+      <div class="section-head">
+        <h2>Токены модели</h2>
+        <span class="source">/v1/metrics/summary</span>
+      </div>
+      <div class="split">
+        <div>
+          <div class="token-bars" id="tokenBars"></div>
+          <div class="legend">
+            <span><span class="dot" style="background:var(--violet)"></span>uncached input</span>
+            <span><span class="dot" style="background:var(--teal)"></span>cache read</span>
+            <span><span class="dot" style="background:var(--amber)"></span>cache write</span>
+            <span><span class="dot" style="background:var(--blue)"></span>output</span>
+          </div>
+        </div>
+        <div>
+          <div class="token-total" id="tokenTotal"></div>
+        </div>
+      </div>
+    </section>
 
-  <div class="readonly">Read-only dashboard: страница не меняет состояние и использует только GET-эндпоинты Context Broker. Токен хранится только в sessionStorage браузера.</div>
-</main>
+    <section class="section">
+      <div class="section-head">
+        <h2>Последние задачи</h2>
+        <span class="source">до 100 задач</span>
+      </div>
+      <div class="split task-split">
+        <div class="status-bars" id="taskStatus"></div>
+        <div class="scroll" id="recentTasks"></div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Пулы</h2>
+        <span class="source">/v1/pools</span>
+      </div>
+      <div id="pools"></div>
+    </section>
+  </main>
+</div>
 
 <script>
 (function(){
@@ -124,10 +180,19 @@
   try { const saved = sessionStorage.getItem(storageKey); if (saved) tokenInput.value = saved; } catch (e) {}
 
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const fmtNum = (v, digits=2) => (v == null || Number.isNaN(Number(v))) ? '—' : Number(v).toLocaleString('ru-RU', {maximumFractionDigits: digits});
-  const fmtPct = (v) => (v == null) ? '—' : (Number(v)*100).toFixed(1) + '%';
-  const fmtUsd = (v, digits=5) => (v == null) ? '—' : '$' + Number(v).toFixed(digits);
+  const fmtNum = (v, digits=0) => (v == null || Number.isNaN(Number(v))) ? '—' : Number(v).toLocaleString('ru-RU', {maximumFractionDigits: digits});
   const fmtTime = (v) => v ? new Date(v).toLocaleString('ru-RU') : '—';
+
+  function periodLabel(v) {
+    switch (String(v)) {
+      case '1': return 'за час';
+      case '6': return 'за 6 часов';
+      case '24': return 'за 24 часа';
+      case '168': return 'за 7 дней';
+      case '720': return 'за 30 дней';
+      default: return 'за ' + fmtNum(v, 0) + ' ч';
+    }
+  }
 
   async function api(path) {
     const res = await fetch(path, { headers: { 'Authorization': 'Bearer ' + tokenInput.value.trim() } });
@@ -141,72 +206,47 @@
     return data;
   }
 
-  let poolsCache = [];
   function fillPoolSelect(pools, selected) {
     poolSelect.innerHTML = '<option value="">Все пулы</option>' + pools.map(p =>
-      `<option value="${esc(p.id)}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)} (${esc(p.id)})</option>`).join('');
+      `<option value="${esc(p.id)}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   }
 
-  function kpiCard(label, value, foot, color) {
-    return `<div class="card kpi" style="border-left-color:${color}">
-      <div class="label">${esc(label)}</div><div class="value">${esc(value)}</div><div class="foot">${esc(foot || '')}</div></div>`;
+  function renderSavings(s, rangeValue) {
+    const hero = $('hero');
+    hero.classList.remove('is-empty', 'is-negative');
+    const value = (s && s.available && s.saved && typeof s.saved.estimated_total_tokens === 'number') ? s.saved.estimated_total_tokens : null;
+    if (value === null) {
+      hero.classList.add('is-empty');
+      $('savedTokens').textContent = '—';
+      $('heroFoot').textContent = periodLabel(rangeValue) + '; пока недостаточно данных для расчёта';
+      return;
+    }
+    if (value < 0) hero.classList.add('is-negative');
+    $('savedTokens').textContent = fmtNum(value, 0);
+    const tasks = s.treatment && s.treatment.verified_tasks ? s.treatment.verified_tasks : 0;
+    $('heroFoot').textContent = periodLabel(rangeValue) + (tasks ? '; завершено задач: ' + fmtNum(tasks, 0) : '');
   }
 
   function renderSummary(m) {
     const tokens = m.tokens || {};
-    const totalTokens = (tokens.uncached_input||0) + (tokens.cache_read||0) + (tokens.cache_write||0) + (tokens.output||0);
-    const cards = [
-      kpiCard('verified_tasks', fmtNum(m.verified_tasks, 0), 'done-задач в окне', 'var(--green)'),
-      kpiCard('CVT', fmtUsd(m.cost_per_verified_task_usd, 5), 'cost per verified task', 'var(--blue)'),
-      kpiCard('pass_rate', fmtPct(m.pass_rate), 'done / (done+failed)', 'var(--purple)'),
-      kpiCard('rework_rate', fmtPct(m.rework_rate), 'attempts_started > 1', 'var(--amber)'),
-      kpiCard('p95_wait', (m.p95_wait_seconds == null ? '—' : Number(m.p95_wait_seconds).toFixed(3) + 's'), 'lease wait_ms p95', 'var(--teal)'),
-      kpiCard('tokens / task', fmtNum(m.tokens_per_verified_task, 0), 'total cost ' + fmtUsd(m.total_cost_usd, 5), 'var(--red)')
-    ];
-    $('kpis').innerHTML = cards.join('');
-
     const cats = [
-      { key: 'uncached_input', label: 'uncached input', color: 'var(--purple)' },
-      { key: 'cache_read', label: 'cache read', color: 'var(--green)' },
+      { key: 'uncached_input', label: 'uncached input', color: 'var(--violet)' },
+      { key: 'cache_read', label: 'cache read', color: 'var(--teal)' },
       { key: 'cache_write', label: 'cache write', color: 'var(--amber)' },
       { key: 'output', label: 'output', color: 'var(--blue)' }
     ];
+    const total = cats.reduce((sum, c) => sum + Number(tokens[c.key] || 0), 0);
     const max = Math.max(1, ...cats.map(c => Number(tokens[c.key] || 0)));
     $('tokenBars').innerHTML = cats.map(c => {
       const v = Number(tokens[c.key] || 0);
-      return `<div class="row"><div>${esc(c.label)}</div>
+      return `<div class="token-row"><div class="token-name">${esc(c.label)}</div>
         <div class="track"><div class="fill" style="width:${(v/max*100).toFixed(1)}%;background:${c.color}"></div></div>
         <div class="num">${fmtNum(v, 0)}</div></div>`;
-    }).join('') + `<div class="muted" style="margin-top:10px">Всего токенов: <b>${fmtNum(totalTokens,0)}</b> · stale_context_incidents: ${fmtNum(m.stale_context_incidents,0)} · conflict_incidents: ${fmtNum(m.conflict_incidents,0)}</div>`;
-
-    const byAssurance = m.by_assurance || [];
-    $('assurance').innerHTML = `<div class="label muted" style="font-weight:700;text-transform:uppercase;font-size:10.5px;margin-bottom:6px">По уровню верификации</div>` +
-      (byAssurance.length ? `<table><tr><th>assurance</th><th>verified</th><th>CVT</th></tr>` +
-        byAssurance.map(g => `<tr><td>${esc(g.assurance)}</td><td>${fmtNum(g.verified_tasks,0)}</td><td>${fmtUsd(g.cost_per_verified_task_usd,5)}</td></tr>`).join('') + `</table>`
-        : `<div class="empty">Нет verified-задач за окно</div>`);
-    const groups = m.fairness_groups || [];
-    $('fairness').innerHTML = `<div class="muted" style="font-weight:700;text-transform:uppercase;font-size:10.5px;margin-bottom:6px">Fairness groups</div>` +
-      (groups.length ? `<table><tr><th>group</th><th>verified</th><th>p95 wait</th></tr>` +
-        groups.map(g => `<tr><td>${esc(g.fairness_group)}</td><td>${fmtNum(g.verified_tasks,0)}</td><td>${g.p95_wait_seconds == null ? '—' : Number(g.p95_wait_seconds).toFixed(3)+'s'}</td></tr>`).join('') + `</table>`
-        : `<div class="empty">Нет данных</div>`);
+    }).join('');
+    $('tokenTotal').innerHTML = `Всего токенов: <b>${fmtNum(total, 0)}</b><br>На задачу: <b>${fmtNum(m.tokens_per_verified_task, 0)}</b><br><span class="muted">stale incidents: ${fmtNum(m.stale_context_incidents, 0)}; conflicts: ${fmtNum(m.conflict_incidents, 0)}</span>`;
   }
 
-  function renderExperiments(rep) {
-    const groups = rep.groups || [];
-    if (!groups.length) { $('experiments').innerHTML = '<div class="empty">Нет данных эксперимента</div>'; return; }
-    $('experiments').innerHTML = `<table>
-      <tr><th>policy</th><th>sessions</th><th>verified</th><th>CVT</th><th>pass</th><th>rework</th><th>p95 wait</th><th>shadow agreement</th></tr>` +
-      groups.map(g => {
-        const sh = g.shadow || {};
-        const agree = sh.recommendation_decisions ? `${fmtPct(sh.agreement_rate)} (${sh.agreements}/${sh.recommendation_decisions})` : '—';
-        return `<tr><td><b>${esc(g.policy)}</b></td><td>${fmtNum(g.sessions,0)}</td><td>${fmtNum(g.verified_tasks,0)}</td>
-          <td>${fmtUsd(g.cost_per_verified_task_usd,5)}</td><td>${fmtPct(g.pass_rate)}</td><td>${fmtPct(g.rework_rate)}</td>
-          <td>${g.p95_wait_seconds == null ? '—' : Number(g.p95_wait_seconds).toFixed(3)+'s'}</td><td>${agree}</td></tr>`;
-      }).join('') + `</table>
-      <div class="muted" style="margin-top:8px">shadow: recommended done ${fmtNum((groups.find(g=>g.policy==='shadow')||{}).shadow?.recommended_tasks_done,0)} / ${fmtNum((groups.find(g=>g.policy==='shadow')||{}).shadow?.recommended_tasks_total,0)}, selected done ${fmtNum((groups.find(g=>g.policy==='shadow')||{}).shadow?.selected_tasks_done,0)} / ${fmtNum((groups.find(g=>g.policy==='shadow')||{}).shadow?.selected_tasks_total,0)}</div>`;
-  }
-
-  const statusColors = {ready:'var(--blue)', done:'var(--green)', failed:'var(--red)', cancelled:'#7b8794', leased:'var(--purple)', blocked:'var(--teal)', verification_pending:'var(--amber)'};
+  const statusColors = {ready:'var(--blue)', done:'var(--teal)', failed:'var(--red)', cancelled:'#7b8794', leased:'var(--violet)', blocked:'var(--amber)', verification_pending:'var(--amber)'};
   function renderTasks(data, poolName) {
     const items = data.items || [];
     const counts = {};
@@ -215,20 +255,20 @@
     const max = Math.max(1, ...order.map(s => counts[s] || 0));
     $('taskStatus').innerHTML = order.map(s => {
       const c = counts[s] || 0;
-      return `<div class="row"><div>${esc(s)}</div><div class="track"><div class="fill" style="width:${(c/max*100).toFixed(1)}%;background:${statusColors[s]||'var(--muted)'}"></div></div><div class="num">${c}</div></div>`;
+      return `<div class="task-row"><div>${esc(s)}</div><div class="track"><div class="fill" style="width:${(c/max*100).toFixed(1)}%;background:${statusColors[s]||'var(--muted)'}"></div></div><div class="num">${c}</div></div>`;
     }).join('');
-    $('recentTasks').innerHTML = items.length ? `<table><tr><th>task</th><th>pool</th><th>status</th><th>priority</th><th>attempts</th></tr>` +
-      items.slice(0, 40).map(t => `<tr><td title="${esc(t.id)}"><b>${esc(t.title)}</b><div class="muted">${esc(t.id)}</div></td>
-        <td>${esc(poolName[t.pool_id] || t.pool_id)}</td><td><span class="pill ${esc(t.status)}">${esc(t.status)}</span></td>
-        <td>${fmtNum(t.priority,0)}</td><td>${fmtNum(t.attempts_started,0)} / fails ${fmtNum(t.failures,0)}</td></tr>`).join('') + `</table>`
+    $('recentTasks').innerHTML = items.length ? `<table><tr><th>Задача</th><th>Пул</th><th>Статус</th><th>Приоритет</th></tr>` +
+      items.slice(0, 40).map(t => `<tr><td title="${esc(t.id)}"><div class="task-title">${esc(t.title)}</div><div class="task-id">${esc(t.id)}</div></td>
+        <td>${esc(poolName[t.pool_id] || t.pool_id)}</td><td><span class="pill ${esc(t.status)}" style="background:${statusColors[t.status]||'#7b8794'}">${esc(t.status)}</span></td>
+        <td>${fmtNum(t.priority, 0)}</td></tr>`).join('') + `</table>`
       : '<div class="empty">Задач нет</div>';
   }
 
   function renderPools(pools) {
     if (!pools.length) { $('pools').innerHTML = '<div class="empty">Пулов нет</div>'; return; }
-    $('pools').innerHTML = `<table><tr><th>name</th><th>id</th><th>enabled</th><th>max active</th><th>per session</th><th>fairness</th><th>capabilities</th></tr>` +
-      pools.map(p => `<tr><td><b>${esc(p.name)}</b></td><td class="muted">${esc(p.id)}</td><td>${p.enabled ? 'yes' : 'no'}</td>
-        <td>${fmtNum(p.max_active_leases,0)}</td><td>${fmtNum(p.per_session_max_leases,0)}</td><td>${esc(p.fairness_group || '—')}</td>
+    $('pools').innerHTML = `<table class="pool-table"><tr><th>Название</th><th>ID</th><th>Включён</th><th>Макс. активных</th><th>На сессию</th><th>Capabilities</th></tr>` +
+      pools.map(p => `<tr><td><b>${esc(p.name)}</b></td><td class="muted">${esc(p.id)}</td><td>${p.enabled ? 'да' : 'нет'}</td>
+        <td>${fmtNum(p.max_active_leases, 0)}</td><td>${fmtNum(p.per_session_max_leases, 0)}</td>
         <td class="muted">${esc((p.allowed_capabilities || []).join(', ') || '—')}</td></tr>`).join('') + `</table>`;
   }
 
@@ -239,31 +279,27 @@
     setStatus('Загрузка…');
     try {
       const now = new Date();
-      const from = new Date(now.getTime() - Number(rangeSelect.value) * 3600 * 1000);
-      const qs = new URLSearchParams({ from: from.toISOString(), to: now.toISOString() });
+      const rangeValue = rangeSelect.value;
+      const from = new Date(now.getTime() - Number(rangeValue) * 3600 * 1000);
       const poolId = poolSelect.value;
-      if (poolId) { qs.set('pool_id', poolId); poolSelect.dataset.userSelected = '1'; }
+      const qs = new URLSearchParams({ from: from.toISOString(), to: now.toISOString() });
+      if (poolId) qs.set('pool_id', poolId);
 
       const poolsResp = await api('/v1/pools?limit=100');
       const pools = poolsResp.items || [];
-      const selectedPool = poolSelect.value || poolId;
-      if (!poolSelect.dataset.loaded || poolId) {
-        fillPoolSelect(pools, selectedPool);
-        poolSelect.dataset.loaded = '1';
-      }
-      poolsCache = pools;
+      fillPoolSelect(pools, poolId);
       const poolName = {}; pools.forEach(p => poolName[p.id] = p.name);
 
-      const [summary, experiments, tasks] = await Promise.all([
+      const [summary, savings, tasks] = await Promise.all([
         api('/v1/metrics/summary?' + qs.toString()),
-        api('/v1/metrics/experiments?' + new URLSearchParams({ from: from.toISOString(), to: now.toISOString() }).toString()).catch(e => ({ groups: [], _error: e.message })),
+        api('/v1/metrics/savings?' + qs.toString()).catch(() => null),
         api('/v1/tasks?limit=100' + (poolId ? '&pool_id=' + encodeURIComponent(poolId) : ''))
       ]);
+      renderSavings(savings, rangeValue);
       renderSummary(summary);
-      renderExperiments(experiments);
       renderTasks(tasks, poolName);
       renderPools(pools);
-      setStatus('Обновлено: ' + now.toLocaleString('ru-RU') + ' · окно ' + rangeSelect.value + ' ч' + (poolId ? ' · пул ' + (poolName[poolId] || poolId) : '') + (experiments._error ? ' · experiments: ' + experiments._error : ''));
+      setStatus('Обновлено: ' + now.toLocaleString('ru-RU') + '; окно: ' + periodLabel(rangeValue) + (poolId ? '; пул: ' + (poolName[poolId] || poolId) : ''));
     } catch (e) {
       setStatus(e.message, true);
     }
@@ -271,7 +307,7 @@
 
   function setStatus(text, isError) {
     statusEl.textContent = text;
-    statusEl.className = isError ? 'error' : '';
+    statusEl.className = isError ? 'status error' : 'status';
   }
 
   $('load').addEventListener('click', refresh);
