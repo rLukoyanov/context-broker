@@ -97,4 +97,8 @@ func TestOpenSpecCollectTasksAndNormalize(t *testing.T) {
 	if _, err := (HTTPConfig{Name: "x", Type: "http", PoolID: "p", URL: "http://example.com", Path: "/tmp/x"}).normalize(); err == nil {
 		t.Fatal("expected path-only-for-openspec error")
 	}
+	files := openSpecFilesInText("Add login in `src/auth.js` and ./src/common/util.ts; ignore https://example.com/a.ts and plain text")
+	if len(files) != 2 || files[0] != "src/auth.js" || files[1] != "src/common/util.ts" {
+		t.Fatalf("extracted files=%v", files)
+	}
 }

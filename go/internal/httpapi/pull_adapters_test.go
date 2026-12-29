@@ -300,6 +300,8 @@ func TestOpenSpecManagedAdapterImportsTasks(t *testing.T) {
 	api := testAPI{t}
 	pool := api.pool(map[string]any{"allowed_capabilities": []any{"repo:shop", "lang:go"}})
 	poolID := getStr(pool["id"])
+	art := api.artifact("repo://osproj/src/auth.js", "v1", map[string]any{"size_tokens": 1800})
+	artID := getStr(getMap(art["artifact"])["id"])
 	root := t.TempDir()
 	changeDir := filepath.Join(root, "openspec", "changes", "add-login")
 	if err := os.MkdirAll(changeDir, 0o755); err != nil {
@@ -307,7 +309,7 @@ func TestOpenSpecManagedAdapterImportsTasks(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(changeDir, "proposal.md"), []byte("# add-login\n\nAdd a login form and validate empty passwords.\n"), 0o644)
 	tasksFile := filepath.Join(changeDir, "tasks.md")
-	_ = os.WriteFile(tasksFile, []byte("## 1. Setup\n- [ ] 1.1 Add login form\n- [x] 1.2 Done already\n- [ ] 1.3 Wire validation\n"), 0o644)
+	_ = os.WriteFile(tasksFile, []byte("## 1. Setup\n- [ ] 1.1 Add login form in `src/auth.js`\n- [x] 1.2 Done already\n- [ ] 1.3 Wire validation\n"), 0o644)
 
 	mgrCtx, cancel := context.WithCancel(context.Background())
 	mgr, err := adapters.NewManager(testSvc, adapters.Config{})
@@ -353,11 +355,24 @@ func TestOpenSpecManagedAdapterImportsTasks(t *testing.T) {
 		byExternal[getStr(it["external_id"])] = it
 	}
 	t1, t3 := byExternal["add-login:1.1"], byExternal["add-login:1.3"]
-	if t1 == nil || t3 == nil || getStr(t1["title"]) != "Add login form" || getStr(t3["title"]) != "Wire validation" ||
+	if t1 == nil || t3 == nil || getStr(t1["title"]) != "Add login form in src/auth.js" || getStr(t3["title"]) != "Wire validation" ||
 		!strings.Contains(getStr(t1["goal"]), "validate empty passwords") ||
 		getStr(getMap(t1["external_metadata"])["openspec_change"]) != "add-login" ||
 		getStr(getMap(t1["external_metadata"])["openspec_task"]) != "1.1" {
 		t.Fatalf("imported openspec tasks=%v", items)
+	}
+	// File reference in the task is matched to the registered artifact:
+	// context_needs and write_scope are attached automatically for routing.
+	needs := getSlice(t1["context_needs"])
+	if len(needs) != 1 || getStr(getMap(needs[0])["artifact_id"]) != artID ||
+		getStr(getMap(needs[0])["necessity"]) != "must" || getStr(getMap(needs[0])["operation"]) != "edit" {
+		t.Fatalf("openspec context_needs=%v want artifact %s", t1["context_needs"], artID)
+	}
+	if ws := asStringSlice(t1["write_scope"]); len(ws) != 1 || ws[0] != "src/auth.js" {
+		t.Fatalf("openspec write_scope=%v", t1["write_scope"])
+	}
+	if files := asStringSlice(getMap(t1["external_metadata"])["openspec_files"]); len(files) != 1 || files[0] != "src/auth.js" {
+		t.Fatalf("openspec_files metadata=%v", getMap(t1["external_metadata"])["openspec_files"])
 	}
 	if _, ok := byExternal["add-login:1.2"]; ok {
 		t.Fatalf("checked task was imported: %v", items)

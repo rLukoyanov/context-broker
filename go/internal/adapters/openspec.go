@@ -5,17 +5,22 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/context-broker/context-broker/internal/domain"
 	"github.com/context-broker/context-broker/internal/service"
 )
 
 var (
-	openSpecTaskRe   = regexp.MustCompile(`^\s*[-*]\s+\[([ xX])\]\s+(.*)$`)
-	openSpecNumberRe = regexp.MustCompile(`^(\d+(?:\.\d+)*)\.?\s+(.*)$`)
+	openSpecTaskRe     = regexp.MustCompile(`^\s*[-*]\s+\[([ xX])\]\s+(.*)$`)
+	openSpecNumberRe   = regexp.MustCompile(`^(\d+(?:\.\d+)*)\.?\s+(.*)$`)
+	openSpecBacktickRe = regexp.MustCompile("`([^`]+)`")
+	openSpecFileRe     = regexp.MustCompile(`(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:go|ts|tsx|js|jsx|mjs|cjs|py|rb|rs|java|kt|swift|cs|c|h|cpp|hpp|md|json|yaml|yml|toml|sql|css|scss|html|vue|svelte)`)
+	openSpecURLRe      = regexp.MustCompile(`https?://[^\s]+`)
 )
 
 // OpenSpecPoller reads tasks from a local OpenSpec project:
@@ -67,6 +72,24 @@ func (p *OpenSpecPoller) PollOnce(ctx context.Context) (PollResult, error) {
 	workspaceID := p.workspaceID
 	if workspaceID == "" {
 		workspaceID = p.svc.Cfg.WorkspaceID
+	}
+	// Match files mentioned in tasks against registered artifacts so tasks get
+	// context_needs/write_scope automatically and the broker can route them by
+	// context affinity (this is where token savings come from).
+	allFiles := []string{}
+	for _, raw := range items {
+		if meta, ok := raw["metadata"].(map[string]any); ok {
+			if files, ok := meta["openspec_files"].([]string); ok {
+				allFiles = append(allFiles, files...)
+			}
+		}
+	}
+	matches, err := p.svc.MatchArtifactPaths(ctx, workspaceID, allFiles)
+	if err != nil {
+		return res, err
+	}
+	for _, raw := range items {
+		openSpecAttachContext(raw, matches)
 	}
 	for _, raw := range items {
 		if err := ctx.Err(); err != nil {
@@ -186,11 +209,13 @@ func collectOpenSpecTasks(path string) ([]map[string]any, error) {
 			if idPart == "" {
 				idPart = fmt.Sprintf("line%d", lineNo)
 			}
+			files := openSpecFilesInText(text)
+			displayText := strings.ReplaceAll(text, "`", "")
 			goalParts := []string{fmt.Sprintf("OpenSpec change: %s", change)}
 			if section != "" {
 				goalParts = append(goalParts, "Section: "+section)
 			}
-			goalParts = append(goalParts, text)
+			goalParts = append(goalParts, displayText)
 			if contextText != "" {
 				goalParts = append(goalParts, "Context:\n"+contextText)
 			}
@@ -199,10 +224,11 @@ func collectOpenSpecTasks(path string) ([]map[string]any, error) {
 				"openspec_section": section,
 				"openspec_task":    taskNum,
 				"openspec_file":    filepath.ToSlash(filepath.Join(change, "tasks.md")),
+				"openspec_files":   files,
 			}
 			items = append(items, map[string]any{
 				"external_id": fmt.Sprintf("%s:%s", change, idPart),
-				"title":       text,
+				"title":       displayText,
 				"goal":        strings.Join(goalParts, "\n\n"),
 				"metadata":    meta,
 			})
@@ -239,4 +265,97 @@ func openSpecChangeContext(changeDir string) string {
 		}
 	}
 	return ""
+}
+
+// openSpecFilesInText extracts file-like paths from backticks and bare text
+// (for example `src/auth/service.ts` or src/auth/service.ts). Paths are
+// normalized (./ and absolute checkout prefixes removed where possible) and
+// deduplicated in order.
+func openSpecFilesInText(text string) []string {
+	seen := map[string]bool{}
+	files := []string{}
+	add := func(raw string) {
+		p := strings.TrimSpace(raw)
+		p = strings.Trim(p, "`\"'")
+		if p == "" || strings.ContainsAny(p, " \t\n") {
+			return
+		}
+		low := strings.ToLower(p)
+		if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "mailto:") {
+			return
+		}
+		if !strings.Contains(p, "://") {
+			p = strings.ReplaceAll(p, "\\", "/")
+			p = strings.TrimPrefix(p, "./")
+			p = strings.TrimLeft(p, "/")
+			p = path.Clean(p)
+			if p == "." || p == ".." || strings.HasPrefix(p, "../") || !strings.Contains(p, ".") {
+				return
+			}
+		}
+		if seen[p] {
+			return
+		}
+		seen[p] = true
+		files = append(files, p)
+	}
+	for _, m := range openSpecBacktickRe.FindAllStringSubmatch(text, -1) {
+		if len(m) == 2 {
+			add(m[1])
+		}
+	}
+	plain := openSpecURLRe.ReplaceAllString(text, " ")
+	for _, m := range openSpecFileRe.FindAllString(plain, -1) {
+		add(m)
+	}
+	return files
+}
+
+func openSpecOperation(text string) string {
+	lower := strings.ToLower(text)
+	for _, verb := range []string{
+		"add ", "create ", "implement", "update", "edit", "change ", "remove ", "delete",
+		"refactor", "fix ", "wire", "rename", "migrate", "configure", "write ", "cover ",
+		"extend", "build ", "handle ", "retry", "index", "validate", "support", "integrate",
+	} {
+		if strings.Contains(lower, verb) {
+			return "edit"
+		}
+	}
+	return "read"
+}
+
+// openSpecAttachContext turns matched OpenSpec file paths into context_needs
+// (must read/edit) and, for edit tasks, write_scope (local path locks). Tasks
+// with no matched artifacts keep defaults unchanged.
+func openSpecAttachContext(raw map[string]any, matches map[string]domain.ArtifactLite) {
+	meta, _ := raw["metadata"].(map[string]any)
+	files, _ := meta["openspec_files"].([]string)
+	if len(files) == 0 {
+		return
+	}
+	op := openSpecOperation(fmt.Sprint(raw["title"]))
+	needs := []any{}
+	seenID := map[string]bool{}
+	scope := []string{}
+	for _, file := range files {
+		if op == "edit" {
+			scope = append(scope, file)
+		}
+		m, ok := matches[file]
+		if !ok || seenID[m.ID] {
+			continue
+		}
+		seenID[m.ID] = true
+		needs = append(needs, map[string]any{
+			"artifact_id": m.ID, "necessity": "must", "operation": op,
+			"reason": "OpenSpec file reference: " + file,
+		})
+	}
+	if len(needs) > 0 {
+		raw["context_needs"] = needs
+	}
+	if len(scope) > 0 {
+		raw["write_scope"] = scope
+	}
 }
